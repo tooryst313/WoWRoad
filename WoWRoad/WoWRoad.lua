@@ -186,6 +186,9 @@ SlashCmdList.WOWROAD = function(command)
         local version, build = Game.call(GetBuildInfo)
         print(("WoWRoad · client %s (%s) · route %s · étape %s"):format(
             version or "?", build or "?", progress and progress.route.revision or "?", activeStep and activeStep.id or "—"))
+    elseif command == "zone" then
+        print(("WoWRoad · étape %s · %s"):format(activeStep and activeStep.id or "—",
+            searchArea and searchArea:diagnostic() or "Zone de test indisponible."))
     elseif panel then
         panel:SetShown(not panel:IsShown())
     end
