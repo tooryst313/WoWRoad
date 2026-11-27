@@ -1,6 +1,6 @@
 local name, addon = ...
 local Game, Rules = addon.Game, addon.Rules
-local progress, navigation, panel, activeStep
+local progress, navigation, panel, activeStep, searchArea
 local initialized, refreshQueued
 local actions = { prendre = "Prendre", objectif = "Objectif", rendre = "Rendre", aller = "Aller" }
 
@@ -140,6 +140,7 @@ function addon.refresh()
     if progress then step, index, reason = progress:update() end
     activeStep = step
     local guidance = navigation and navigation:update(step)
+    if searchArea then searchArea:update(step) end
     paint(step, index, reason, guidance)
 end
 
@@ -157,6 +158,7 @@ for _, event in ipairs({
     "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "QUEST_ACCEPTED", "QUEST_LOG_UPDATE", "QUEST_REMOVED",
     "QUEST_TURNED_IN", "QUEST_WATCH_UPDATE", "QUEST_POI_UPDATE", "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED",
     "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_ENABLED", "USER_WAYPOINT_UPDATED", "SUPER_TRACKING_CHANGED",
+    "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "MINIMAP_UPDATE_ZOOM",
 }) do
     frame:RegisterEvent(event)
 end
@@ -166,6 +168,7 @@ frame:SetScript("OnEvent", function(_, event, id, arg2)
         WoWPexProgress = type(WoWPexProgress) == "table" and WoWPexProgress or {}
         progress = addon.Progress.new(WoWPexRoute, WoWPexProgress, Game)
         navigation = addon.Navigation.new(WoWPexProgress)
+        searchArea = addon.SearchArea.new()
         return
     end
     if event == "PLAYER_ENTERING_WORLD" and not initialized then
