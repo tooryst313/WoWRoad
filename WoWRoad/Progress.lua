@@ -20,8 +20,18 @@ local function validRoute(route)
     return true
 end
 
-function Progress.new(route, saved, game)
+function Progress.new(route, saved, game, testGroupID)
     if not validRoute(route) then return end
+    local positions = {}
+    local quests = {}
+    for index, step in ipairs(route.steps) do
+        positions[step.id] = index
+        if step.questId then quests[step.questId] = true end
+    end
+    local groups = addon.Groups.new(route, positions)
+    if not groups then return end
+    local testGroup = testGroupID and groups.byID[testGroupID]
+    if testGroupID and (not testGroup or testGroup.data.testEntry ~= true) then return end
     saved.routes = type(saved.routes) == "table" and saved.routes or {}
     local state = saved.routes[route.routeId]
     if type(state) ~= "table" then
@@ -30,15 +40,9 @@ function Progress.new(route, saved, game)
     end
     state.finished = type(state.finished) == "table" and state.finished or {}
     state.revision = route.revision
-    local positions = {}
-    local quests = {}
-    for index, step in ipairs(route.steps) do
-        positions[step.id] = index
-        if step.questId then quests[step.questId] = true end
-    end
     local self = setmetatable({
         route = route, state = state, game = game, signals = {},
-        positions = positions, quests = quests, firstOpen = 1,
+        positions = positions, quests = quests, groups = groups, firstOpen = testGroup and testGroup.first or 1,
     }, Progress)
     self:active()
     return self
@@ -126,8 +130,15 @@ function Progress:update()
     for _ = 1, #self.route.steps do
         local step, index = self:active()
         if not step then return end
-        local done, reason = self:check(step)
-        if not done then return step, index, reason end
-        self:finish(step, "termine")
+        local group = self.groups.byStep[step.id]
+        if group then
+            local view = self.groups:read(group, self.game, self.signals)
+            if view then return step, group.first, nil, view end
+            for _, member in ipairs(group.steps) do self:finish(member, "termine") end
+        else
+            local done, reason = self:check(step)
+            if not done then return step, index, reason end
+            self:finish(step, "termine")
+        end
     end
 end

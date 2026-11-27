@@ -43,8 +43,15 @@ function Game.quest(questID)
     for _, row in ipairs(source) do
         local text, finished = field(row, "text"), field(row, "finished")
         -- Une liste momentanément incomplète ne fournit pas de correspondance fiable.
-        if type(text) ~= "string" or text == "" or type(finished) ~= "boolean" then return state end
-        rows[#rows + 1] = { text = text, finished = finished }
+        if type(text) ~= "string" or text == "" then return state end
+        if type(finished) ~= "boolean" then finished = nil end
+        local fulfilled, required = field(row, "numFulfilled"), field(row, "numRequired")
+        local counted = type(fulfilled) == "number" and type(required) == "number"
+            and fulfilled >= 0 and fulfilled < math.huge and required > 0 and required < math.huge
+        rows[#rows + 1] = {
+            text = text, finished = finished,
+            fulfilled = counted and fulfilled or nil, required = counted and required or nil,
+        }
     end
     if #rows > 0 then state.rows = rows end
     return state

@@ -4,7 +4,7 @@ local SearchArea = {}
 SearchArea.__index = SearchArea
 addon.SearchArea = SearchArea
 
-local targetMap, radius, segments = 1420, 60, 48
+local prototypeMap, radius, segments = 1420, 60, 48
 local circle = {}
 for i = 0, segments do
     local angle = i * 2 * math.pi / segments
@@ -15,18 +15,18 @@ local function finite(value)
     return type(value) == "number" and value == value and math.abs(value) < math.huge
 end
 
-local function project(position)
+local function project(mapID, position)
     if not position then return end
-    local worldID, world = Game.call(C_Map.GetWorldPosFromMapPos, targetMap, position)
+    local worldID, world = Game.call((C_Map or {}).GetWorldPosFromMapPos, mapID, position)
     if not world then return end
     local north, west = Game.call(function() return world:GetXY() end)
     if worldID ~= nil and finite(north) and finite(west) then return worldID, north, west end
 end
 
-local function onTargetMap(map, minimap)
+local function onTargetMap(map, minimap, mapID)
     local playerMap = Game.call(map.GetBestMapForUnit, "player")
-    if playerMap ~= targetMap then
-        return false, playerMap and ("Carte du personnage : %d, Tirisfal attendu."):format(playerMap)
+    if playerMap ~= mapID then
+        return false, playerMap and ("Carte du personnage : %d, carte %d attendue."):format(playerMap, mapID)
             or "Carte du personnage indisponible."
     end
 
@@ -38,7 +38,7 @@ local function onTargetMap(map, minimap)
             return false, "Carte de la mini-carte non accessible."
         end
         if displayMap ~= nil then
-            if displayMap == targetMap then return true end
+            if displayMap == mapID then return true end
             return false, ("Autre carte sur la mini-carte : %d."):format(displayMap)
         end
     end
@@ -48,9 +48,9 @@ local function onTargetMap(map, minimap)
     return true
 end
 
-local function minimapCenter(point)
+local function minimapCenter(mapID)
     local map, minimap, cvar = C_Map or {}, C_Minimap or {}, C_CVar or {}
-    local onMap, reason = onTargetMap(map, minimap)
+    local onMap, reason = onTargetMap(map, minimap, mapID)
     if not onMap then return nil, reason end
     local zoomRadius = Game.call(minimap.GetViewRadius)
     if not finite(zoomRadius) or zoomRadius <= 0 then return nil, "Rayon de la mini-carte indisponible." end
@@ -67,20 +67,46 @@ local function minimapCenter(point)
         end
     end
 
-    local position = Game.call(map.GetPlayerMapPosition, targetMap, "player")
+    local position = Game.call(map.GetPlayerMapPosition, mapID, "player")
     if not position then return nil, "Position du personnage indisponible." end
     local x, y = Game.call(function() return position:GetXY() end)
     if not finite(x) or not finite(y) or x < 0 or x > 1 or y < 0 or y > 1 or (x == 0 and y == 0) then
         return nil, "Position du personnage indisponible."
     end
-    local playerWorld, playerNorth, playerWest = project(position)
-    local pointWorld, pointNorth, pointWest = project(Game.call(CreateVector2D, point.x / 100, point.y / 100))
-    if not playerWorld or playerWorld ~= pointWorld then return nil, "Projection de Tirisfal indisponible." end
+    local worldID, north, west = project(mapID, position)
+    if worldID == nil then return nil, "Projection de la position indisponible." end
+    return worldID, north, west, zoomRadius, math.sin(facing), math.cos(facing)
+end
 
-    -- Map world vectors are north, west. The minimap axes are screen-right and screen-up.
-    local east, north = playerWest - pointWest, pointNorth - playerNorth
-    local sin, cos = math.sin(facing), math.cos(facing)
-    return east * cos + north * sin, north * cos - east * sin, zoomRadius
+local function mapVertex(mapID, x, y)
+    return project(mapID, Game.call(CreateVector2D, x / 100, y / 100))
+end
+
+local function projectOutline(mapID, area, point)
+    local outline, worldID = {}, nil
+    if area then
+        for i, vertex in ipairs(area.vertices) do
+            local id, north, west = mapVertex(mapID, vertex[1], vertex[2])
+            if id == nil or (worldID ~= nil and id ~= worldID) then return end
+            worldID = id
+            outline[i] = { north = north, west = west }
+        end
+        outline[#outline + 1] = outline[1]
+    else
+        local id, north, west = mapVertex(mapID, point.x, point.y)
+        if id == nil then return end
+        worldID = id
+        for i, vertex in ipairs(circle) do
+            outline[i] = { north = north + vertex.y, west = west - vertex.x }
+        end
+    end
+    return outline, worldID
+end
+
+local function screenPosition(vertex, playerNorth, playerWest, sin, cos)
+    -- Les axes mondiaux sont nord/ouest, ceux de l’écran droite/haut.
+    local east, north = playerWest - vertex.west, vertex.north - playerNorth
+    return east * cos + north * sin, north * cos - east * sin
 end
 
 local function clipLine(ax, ay, bx, by, view)
@@ -110,8 +136,14 @@ end
 
 local function draw(self)
     if Game.call(Minimap.IsVisible, Minimap) ~= true then return self:hide("Mini-carte masquée.") end
-    local x, y, view = minimapCenter(self.point)
-    if not x then return self:hide(y) end
+    local worldID, north, west, view, sin, cos = minimapCenter(self.mapID)
+    if worldID == nil then return self:hide(north) end
+    if not self.outline then
+        self.outline, self.worldID = projectOutline(self.mapID, self.area, self.point)
+    end
+    if not self.outline or worldID ~= self.worldID then
+        return self:hide("Projection du contour indisponible.")
+    end
     local width = Game.call(Minimap.GetWidth, Minimap)
     local height = Game.call(Minimap.GetHeight, Minimap)
     if not finite(width) or not finite(height) or width <= 0 or height <= 0 then
@@ -120,27 +152,43 @@ local function draw(self)
 
     local sx, sy = width / (2 * view), height / (2 * view)
     local clip = view - 1.5 / math.min(sx, sy)
-    local distance = math.sqrt(x * x + y * y)
-    if clip <= 0 or distance >= clip + radius then
-        return self:hide("Contour hors champ. Rapproche-toi du repère.")
+    if clip <= 0 then return self:hide("Dimensions de la mini-carte indisponibles.") end
+    local ax, ay = screenPosition(self.outline[1], north, west, sin, cos)
+    if self.point then
+        -- Le premier sommet du cercle est 60 yards à l’est de son centre.
+        local x, y = ax - radius * cos, ay + radius * sin
+        if x * x + y * y >= (clip + radius)^2 then
+            return self:hide("Contour hors champ. Rapproche-toi du repère.")
+        end
     end
+    local count = #self.outline - 1
     local drawn = 0
     self.drawn = true
-    for index, line in ipairs(self.lines) do
-        local a, b = circle[index], circle[index + 1]
-        local ax, ay, bx, by = clipLine(x + a.x, y + a.y, x + b.x, y + b.y, clip)
-        if ax then
-            line:SetStartPoint("CENTER", self.frame, ax * sx, ay * sy)
-            line:SetEndPoint("CENTER", self.frame, bx * sx, by * sy)
+    for index = 1, count do
+        local line = self.lines[index]
+        if not line then
+            line = self.frame:CreateLine(nil, "OVERLAY")
+            self.lines[index] = line
+            line:SetThickness(2)
+            line:SetColorTexture(0.45, 0.86, 0.84, 0.90)
+        end
+        local bx, by = screenPosition(self.outline[index + 1], north, west, sin, cos)
+        local startX, startY, endX, endY = clipLine(ax, ay, bx, by, clip)
+        if startX then
+            line:SetStartPoint("CENTER", self.frame, startX * sx, startY * sy)
+            line:SetEndPoint("CENTER", self.frame, endX * sx, endY * sy)
             line:Show()
             drawn = drawn + 1
         else
             line:Hide()
         end
+        ax, ay = bx, by
     end
+    for index = count + 1, #self.lines do self.lines[index]:Hide() end
     self.drawn = drawn > 0
-    self.status = self.drawn and ("Contour dessiné : %d segments, rayon de %d yards."):format(drawn, radius)
+    self.status = self.drawn and ("Contour dessiné : %d segments."):format(drawn)
         or "Contour hors champ. Recule le zoom de la mini-carte."
+    if self.area then self.status = self.area.id .. " · " .. self.status end
 end
 
 function SearchArea:draw()
@@ -152,14 +200,6 @@ function SearchArea:create()
     frame:Hide()
     frame:SetAllPoints(Minimap)
     frame:EnableMouse(false)
-    local lines = {}
-    for index = 1, segments do
-        local line = frame:CreateLine(nil, "OVERLAY")
-        line:SetThickness(2)
-        line:SetColorTexture(0.45, 0.86, 0.84, 0.90)
-        line:Hide()
-        lines[index] = line
-    end
     frame:SetScript("OnUpdate", function(_, elapsed)
         self.elapsed = self.elapsed + elapsed
         if self.elapsed >= 0.1 then
@@ -167,23 +207,25 @@ function SearchArea:create()
             self:draw()
         end
     end)
-    self.frame, self.lines = frame, lines
+    self.frame, self.lines = frame, {}
 end
 
 function SearchArea:diagnostic()
-    if self.frame and self.point then self:draw() end
-    return self.status or "Zone de test réservée à l’étape des ailes de chauves-souris (Les Maudits)."
+    if self.frame and self.mapID then self:draw() end
+    return self.status or "Aucun contour associé à cette étape."
 end
 
-function SearchArea:update(step)
+function SearchArea:update(step, area, grouped)
     local point
-    if step and step.action == "objectif" and step.questId == 376 and step.objectiveId == "Item:2" then
+    if not grouped and not area and step and step.action == "objectif" and step.questId == 376 and step.objectiveId == "Item:2" then
         point = Rules.reliablePoint(step)
+        if point and point.uiMapId ~= prototypeMap then point = nil end
     end
-    self.point = point and point.uiMapId == targetMap and point or nil
-    if not self.point then
-        self:hide(step and step.questId == 376 and step.objectiveId == "Item:2"
-            and "Point de route pour les ailes indisponible." or nil)
+    if point ~= self.point or area ~= self.area then self.outline = nil end
+    self.point, self.area = point, area
+    self.mapID = area and area.uiMapId or (point and prototypeMap)
+    if not self.mapID then
+        self:hide()
         if self.frame then
             self.frame:Hide()
         end

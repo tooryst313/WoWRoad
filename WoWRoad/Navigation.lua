@@ -134,6 +134,13 @@ function Navigation:update(step)
     self:releaseQuest(questID)
     local owned = self.owned
     local current, readable = Game.getWaypoint()
+    if readable and not self.waypointReady then
+        self.waypointReady = true
+        -- Le client peut ne plus avoir le repère mémorisé après /reload.
+        if owned.point and not samePoint(current, owned.point) then
+            owned.point, owned.stepID = nil, nil
+        end
+    end
     local continueTracking
     if owned.point and (not samePoint(point, owned.point) or not samePoint(current, owned.point)) then
         current, readable, continueTracking = self:clearOwnedPoint(current, readable)

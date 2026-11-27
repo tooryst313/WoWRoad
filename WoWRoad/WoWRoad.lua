@@ -1,6 +1,6 @@
 local name, addon = ...
 local Game, Rules = addon.Game, addon.Rules
-local progress, navigation, panel, activeStep, searchArea
+local progress, navigation, panel, activeStep, activeGroup, searchArea, testGroupID
 local initialized, refreshQueued
 local actions = { prendre = "Prendre", objectif = "Objectif", rendre = "Rendre", aller = "Aller" }
 
@@ -76,14 +76,14 @@ local function makePanel()
     frame.status:SetTextColor(.70, .80, .74)
 
     frame.done = button(frame, "Terminé", 74, function()
-        if activeStep then
+        if activeStep and not activeGroup and (not testGroupID or activeStep.action == "aller") then
             progress:finish(activeStep, "termine")
             addon.refresh()
         end
     end)
     frame.done:SetPoint("BOTTOMLEFT", 10, 9)
     frame.skip = button(frame, "Passer", 65, function()
-        if activeStep then
+        if activeStep and not activeGroup and not testGroupID then
             progress:skip(activeStep)
             addon.refresh()
         end
@@ -101,13 +101,30 @@ local function makePanel()
     return frame
 end
 
-local function paint(step, index, reason, guidance)
+local function groupText(group)
+    local text = { group.name }
+    for _, row in ipairs(group.rows) do
+        local count
+        if row.line and row.line.required then
+            count = ("%d/%d"):format(row.line.fulfilled, row.line.required)
+        elseif row.done then
+            count = "Terminé"
+        else
+            count = row.line and "En cours" or "Ligne du journal indisponible"
+        end
+        text[#text + 1] = (row.done and "✓ " or "• ") .. row.step.instruction .. " · " .. count
+    end
+    return table.concat(text, "\n")
+end
+
+local function paint(step, index, reason, guidance, group)
     if not panel then panel = makePanel() end
     local title, text, status
     if step then
-        title = ("WoWRoad · %d/%d"):format(index, #progress.route.steps)
-        text = actions[step.action] .. (step.questName and " · " .. step.questName or "") .. "\n" .. step.instruction
-        local point = Rules.reliablePoint(step)
+        title = (testGroupID and "WoWRoad · Test · %d/%d" or "WoWRoad · %d/%d"):format(index, #progress.route.steps)
+        text = group and groupText(group)
+            or actions[step.action] .. (step.questName and " · " .. step.questName or "") .. "\n" .. step.instruction
+        local point = Rules.reliablePoint(group and group.destination or step)
         local info = {}
         if point then
             info[#info + 1] = ("%s · %.2f / %.2f"):format(Game.mapName(point.uiMapId), point.x, point.y)
@@ -121,27 +138,34 @@ local function paint(step, index, reason, guidance)
         status = table.concat(info, "\n")
     else
         title = "WoWRoad"
-        text = progress and "Route terminée." or "Aucune route valide. Vérifie le fichier Route.lua."
+        text = (testGroupID and "Recette terminée. /wowroad quitter-test"
+            or progress and "Route terminée.") or "Aucune route valide. Vérifie le fichier Route.lua."
         status = ""
     end
     if panel.title:GetText() ~= title then panel.title:SetText(title) end
     if panel.text:GetText() ~= text then panel.text:SetText(text) end
     if panel.status:GetText() ~= status then panel.status:SetText(status) end
     panel:SetHeight(87 + panel.text:GetStringHeight() + panel.status:GetStringHeight())
-    panel.done:SetShown(step ~= nil)
-    panel.skip:SetShown(step and Rules.skippable(step) or false)
+    panel.done:SetShown(step ~= nil and group == nil and (not testGroupID or step.action == "aller"))
+    panel.skip:SetShown(step and not group and not testGroupID and Rules.skippable(step) or false)
     panel.map:SetShown(step and navigation.mapID ~= nil or false)
     panel.map:SetEnabled(not Game.inCombat())
     panel.follow:SetShown(step and navigation.canFollow or false)
 end
 
 function addon.refresh()
-    local step, index, reason
-    if progress then step, index, reason = progress:update() end
-    activeStep = step
-    local guidance = navigation and navigation:update(step)
-    if searchArea then searchArea:update(step) end
-    paint(step, index, reason, guidance)
+    local step, index, reason, group
+    if progress then step, index, reason, group = progress:update() end
+    activeStep, activeGroup = step, group
+    local destination = group and group.destination or step
+    local guidance = navigation and navigation:update(destination)
+    if searchArea then
+        local area
+        if group then area = group.area
+        elseif step then area = progress.groups.areas[step.searchAreaId] end
+        searchArea:update(step, area, group ~= nil)
+    end
+    paint(step, index, reason, guidance, group)
 end
 
 local function queueRefresh()
@@ -151,6 +175,21 @@ local function queueRefresh()
         refreshQueued = false
         addon.refresh()
     end)
+end
+
+local function loadProgress()
+    local saved = WoWPexProgress.groupTest
+    if type(saved) == "table" and type(saved.id) == "string"
+        and type(WoWPexRoute) == "table" and saved.routeID == WoWPexRoute.routeId then
+        progress = addon.Progress.new(WoWPexRoute, saved, Game, saved.id)
+        if progress then
+            testGroupID = saved.id
+            return
+        end
+    end
+    WoWPexProgress.groupTest = nil
+    testGroupID = nil
+    progress = addon.Progress.new(WoWPexRoute, WoWPexProgress, Game)
 end
 
 local frame = CreateFrame("Frame")
@@ -166,7 +205,7 @@ frame:SetScript("OnEvent", function(_, event, id, arg2)
     if event == "ADDON_LOADED" then
         if id ~= name then return end
         WoWPexProgress = type(WoWPexProgress) == "table" and WoWPexProgress or {}
-        progress = addon.Progress.new(WoWPexRoute, WoWPexProgress, Game)
+        loadProgress()
         navigation = addon.Navigation.new(WoWPexProgress)
         searchArea = addon.SearchArea.new()
         return
@@ -182,13 +221,36 @@ end)
 
 SLASH_WOWROAD1 = "/wowroad"
 SlashCmdList.WOWROAD = function(command)
+    local groupID = command:match("^groupe%s+([%w_.:-]+)%s*$")
+    if groupID then
+        if not progress then return end
+        if testGroupID == groupID then
+            panel:Show()
+            return
+        end
+        local ready, reason = progress.groups:canTest(groupID, Game)
+        if not ready then
+            print("WoWRoad · " .. reason)
+            return
+        end
+        WoWPexProgress.groupTest = { id = groupID, routeID = progress.route.routeId }
+        loadProgress()
+        addon.refresh()
+        panel:Show()
+        return
+    end
     if command == "etat" then
         local version, build = Game.call(GetBuildInfo)
         print(("WoWRoad · client %s (%s) · route %s · étape %s"):format(
             version or "?", build or "?", progress and progress.route.revision or "?", activeStep and activeStep.id or "—"))
     elseif command == "zone" then
-        print(("WoWRoad · étape %s · %s"):format(activeStep and activeStep.id or "—",
+        print(("WoWRoad · %s · %s"):format(activeGroup and ("groupe " .. activeGroup.id)
+            or activeStep and ("étape " .. activeStep.id) or "—",
             searchArea and searchArea:diagnostic() or "Zone de test indisponible."))
+    elseif command == "quitter-test" and testGroupID then
+        WoWPexProgress.groupTest = nil
+        loadProgress()
+        addon.refresh()
     elseif panel then
         panel:SetShown(not panel:IsShown())
     end
