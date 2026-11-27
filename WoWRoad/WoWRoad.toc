@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: WoWRoad
+## Notes: Essai de guide de route perso.
+## Version: 0.1.0
+## SavedVariablesPerCharacter: WoWPexProgress
+
+Route.lua
+RouteRules.lua
+Game.lua
+Progress.lua
+Navigation.lua
+WoWRoad.lua

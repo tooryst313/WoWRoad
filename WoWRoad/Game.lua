@@ -1,0 +1,139 @@
+local _, addon = ...
+local Game = {}
+addon.Game = Game
+
+local function visible(value)
+    return not issecretvalue or not issecretvalue(value)
+end
+
+local function call(fn, ...)
+    if type(fn) ~= "function" then return end
+    local ok, a, b, c = pcall(fn, ...)
+    if ok and visible(a) and visible(b) and visible(c) then return a, b, c end
+end
+Game.call = call
+
+local function field(object, key)
+    return call(function()
+        local value = object[key]
+        if visible(value) then return value end
+    end)
+end
+
+local function xy(vector)
+    if not vector then return end
+    local x, y = call(field(vector, "GetXY"), vector)
+    if type(x) ~= "number" or type(y) ~= "number" or x ~= x or y ~= y then return end
+    return x, y
+end
+
+function Game.quest(questID)
+    local log = C_QuestLog or {}
+    local active = call(log.IsOnQuest, questID)
+    local state = {
+        active = active,
+        turnedIn = active == false and call(log.IsQuestFlaggedCompleted, questID) == true,
+    }
+    if active ~= true then return state end
+    state.complete = call(log.IsComplete, questID) == true or call(log.ReadyForTurnIn, questID) == true
+    local source = call(log.GetQuestObjectives, questID)
+    if type(source) ~= "table" then return state end
+    local rows = {}
+    for _, row in ipairs(source) do
+        local text, finished = field(row, "text"), field(row, "finished")
+        -- Une liste momentanément incomplète ne fournit pas de correspondance fiable.
+        if type(text) ~= "string" or text == "" or type(finished) ~= "boolean" then return state end
+        rows[#rows + 1] = { text = text, finished = finished }
+    end
+    if #rows > 0 then state.rows = rows end
+    return state
+end
+
+function Game.skill(skillID)
+    local info = call((C_SkillInfo or {}).GetSkillLineInfoByID, skillID)
+    local rank = info and field(info, "rank")
+    if type(rank) == "number" then return rank end
+end
+
+function Game.level()
+    return call(UnitLevel, "player")
+end
+
+function Game.mapName(id)
+    local info = call((C_Map or {}).GetMapInfo, id)
+    return info and field(info, "name") or ("Carte " .. id)
+end
+
+function Game.worldDistance(mapID, a, b)
+    local project = (C_Map or {}).GetWorldPosFromMapPos
+    local continentA, worldA = call(project, mapID, a)
+    local continentB, worldB = call(project, mapID, b)
+    if not continentA or continentA ~= continentB then return end
+    local ax, ay = xy(worldA)
+    local bx, by = xy(worldB)
+    if not ax or not bx then return end
+    return math.sqrt((ax - bx)^2 + (ay - by)^2)
+end
+
+function Game.distanceTo(point)
+    local map = C_Map or {}
+    if call(map.GetBestMapForUnit, "player") ~= point.uiMapId or call(UnitIsDeadOrGhost, "player") then return end
+    local player = call(map.GetPlayerMapPosition, point.uiMapId, "player")
+    local x, y = xy(player)
+    if not x or x < 0 or x > 1 or y < 0 or y > 1 or (x == 0 and y == 0) then return end
+    local destination = call(CreateVector2D, point.x / 100, point.y / 100)
+    if destination then return Game.worldDistance(point.uiMapId, player, destination) end
+end
+
+function Game.questLocation(step, point)
+    local log, map = C_QuestLog or {}, C_Map or {}
+    if step.action ~= "objectif" or call(log.IsOnQuest, step.questId) ~= true then return end
+    local mapID, x, y = call(log.GetNextWaypoint, step.questId)
+    if type(mapID) ~= "number" or type(x) ~= "number" or type(y) ~= "number" then
+        mapID = point and point.uiMapId or call(map.GetBestMapForUnit, "player")
+        if not mapID then return end
+        local pois = call(log.GetQuestsOnMap, mapID)
+        if type(pois) ~= "table" then return end
+        for _, poi in ipairs(pois) do
+            if field(poi, "questID") == step.questId and field(poi, "isQuestStart") == false
+                and field(poi, "inProgress") == true then
+                local px, py = field(poi, "x"), field(poi, "y")
+                if type(px) == "number" and type(py) == "number" then
+                    x, y = px, py
+                    break
+                end
+            end
+        end
+    end
+    if type(x) ~= "number" or type(y) ~= "number" or x < 0 or x > 1 or y < 0 or y > 1 or (x == 0 and y == 0) then return end
+    if point then
+        if mapID ~= point.uiMapId then return end
+        local a, b = call(CreateVector2D, x, y), call(CreateVector2D, point.x / 100, point.y / 100)
+        local distance = a and b and Game.worldDistance(mapID, a, b)
+        if not distance or distance > 100 then return end
+    end
+    return mapID
+end
+
+function Game.getWaypoint()
+    local map = C_Map or {}
+    if type(map.GetUserWaypoint) ~= "function" then return nil, false end
+    local ok, waypoint = pcall(map.GetUserWaypoint)
+    if not ok or not visible(waypoint) then return nil, false end
+    if not waypoint then return nil, true end
+    local mapID = field(waypoint, "uiMapID")
+    local x, y = xy(field(waypoint, "position"))
+    if not x or type(mapID) ~= "number" then return nil, false end
+    return { uiMapId = mapID, x = x * 100, y = y * 100 }, true
+end
+
+function Game.setWaypoint(point)
+    local map = C_Map or {}
+    if call(map.CanSetUserWaypointOnMap, point.uiMapId) ~= true then return end
+    local waypoint = call(UiMapPoint and UiMapPoint.CreateFromCoordinates, point.uiMapId, point.x / 100, point.y / 100)
+    return waypoint and call(map.SetUserWaypoint, waypoint) == true
+end
+
+function Game.inCombat()
+    return call(C_RestrictedActions and C_RestrictedActions.InCombatLockdown or InCombatLockdown) == true
+end
