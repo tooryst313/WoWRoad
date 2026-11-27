@@ -23,14 +23,19 @@ end
 function Progress.new(route, saved, game)
     if not validRoute(route) then return end
     local positions = {}
-    local quests = {}
+    local quests, priorTake, lastTake = {}, {}, {}
     for index, step in ipairs(route.steps) do
         positions[step.id] = index
-        if step.questId then quests[step.questId] = true end
+        if step.questId then
+            quests[step.questId] = true
+            if step.action == "prendre" then lastTake[step.questId] = step
+            else priorTake[step.id] = lastTake[step.questId] end
+        end
     end
     local groups = addon.Groups.new(route, positions)
     if not groups then return end
     saved.routes = type(saved.routes) == "table" and saved.routes or {}
+    saved.questsTurnedIn = type(saved.questsTurnedIn) == "table" and saved.questsTurnedIn or {}
     local state = saved.routes[route.routeId]
     if type(state) ~= "table" then
         state = {}
@@ -40,10 +45,16 @@ function Progress.new(route, saved, game)
     state.revision = route.revision
     local self = setmetatable({
         route = route, state = state, game = game, signals = {},
-        positions = positions, quests = quests, groups = groups, firstOpen = 1,
+        positions = positions, quests = quests, priorTake = priorTake, groups = groups,
+        history = saved.questsTurnedIn, firstOpen = 1,
     }, Progress)
     self:active()
     return self
+end
+
+function Progress:reset()
+    self.state.finished, self.state.active = {}, nil
+    self.firstOpen, self.retake = 1, nil
 end
 
 function Progress:active()
@@ -70,12 +81,49 @@ function Progress:skip(step)
 end
 
 function Progress:questEvent(event, id, wasReplay)
-    if type(id) ~= "number" or (issecretvalue and issecretvalue(id)) or not self.quests[id] then return end
-    if event == "QUEST_ACCEPTED" then self.signals[id] = "accepted" end
+    if (issecretvalue and issecretvalue(id)) or type(id) ~= "number" then return end
+    if event == "QUEST_TURNED_IN" then self.history[id] = true end
+    if not self.quests[id] then return end
+    if event == "QUEST_ACCEPTED" then
+        self.signals[id] = "accepted"
+        if self.retake == id then
+            for _, step in ipairs(self.route.steps) do
+                if step.questId == id and self.state.finished[step.id] == "termine" then
+                    self.state.finished[step.id] = nil
+                end
+            end
+            self.firstOpen, self.state.active = 1, nil
+        end
+    end
     if event == "QUEST_TURNED_IN" then self.signals[id] = "turnedIn" end
     if event == "QUEST_REMOVED" and not wasReplay and self.signals[id] == "accepted" then
         self.signals[id] = nil
     end
+end
+
+function Progress:questState(id, journal)
+    if not journal[id] then
+        local state = self.game.quest(id)
+        if self.signals[id] == "turnedIn" then state.active, state.turnedIn = false, true end
+        if state.turnedIn then self.history[id] = true end
+        journal[id] = state
+    end
+    return journal[id]
+end
+
+function Progress:missingQuest(step, state)
+    local take = self.priorTake[step.id]
+    if take and state.active == false and state.turnedIn == false then
+        self.retake = step.questId
+        return take, self.positions[take.id], "Quête absente du journal. Reprends-la."
+    end
+    if state.active == nil or state.turnedIn == nil then
+        return take or step, self.positions[(take or step).id], "En attente de l’état de la quête.", nil, true
+    end
+    return {
+        id = step.id, action = "prendre", questName = step.questName,
+        instruction = "Prends la quête. Le donneur n’est pas renseigné dans cette route.",
+    }, self.positions[step.id], nil, nil, true
 end
 
 function Progress:checkTravel(step)
@@ -97,11 +145,9 @@ function Progress:checkTravel(step)
     return false, "Confirmation manuelle."
 end
 
-function Progress:check(step)
+local function check(self, step, state)
     if step.action == "aller" then return self:checkTravel(step) end
-    if self.signals[step.questId] == "turnedIn" then return true end
 
-    local state = self.game.quest(step.questId)
     if state.turnedIn then return true end
     if step.action == "prendre" then
         return state.active == true or self.signals[step.questId] == "accepted", "En attente de la prise dans le journal."
@@ -123,19 +169,43 @@ function Progress:check(step)
     return false, state.rows and "Objectif à confirmer dans le journal." or "En attente des objectifs du journal."
 end
 
+function Progress:check(step)
+    local state = step.questId and self:questState(step.questId, {})
+    return check(self, step, state)
+end
+
 function Progress:update()
     -- Le journal peut déjà valider plusieurs étapes lors du chargement ou d'un événement.
+    local journal = {}
+    self.retake = nil
     for _ = 1, #self.route.steps do
         local step, index = self:active()
         if not step then return end
         local group = self.groups.byStep[step.id]
         if group then
-            local view = self.groups:read(group, self.game, self.signals)
+            for _, member in ipairs(group.steps) do
+                local state = self:questState(member.questId, journal)
+                if state.active ~= true and not state.turnedIn then
+                    return self:missingQuest(member, state)
+                end
+            end
+            local view = self.groups:read(group, journal)
             if view then return step, group.first, nil, view end
             for _, member in ipairs(group.steps) do self:finish(member, "termine") end
         else
-            local done, reason = self:check(step)
-            if not done then return step, index, reason end
+            local state = step.questId and self:questState(step.questId, journal)
+            if step.action == "objectif" or step.action == "rendre" then
+                if state.active ~= true and not state.turnedIn then
+                    return self:missingQuest(step, state)
+                end
+            end
+            local done, reason = check(self, step, state)
+            if not done then
+                if step.action == "prendre" and (state.active == nil or state.turnedIn == nil) then
+                    return step, index, "En attente de l’état de la quête.", nil, true
+                end
+                return step, index, reason
+            end
             self:finish(step, "termine")
         end
     end

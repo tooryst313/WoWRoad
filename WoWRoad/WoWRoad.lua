@@ -1,8 +1,34 @@
 local name, addon = ...
 local Game, Rules = addon.Game, addon.Rules
-local progress, navigation, panel, activeStep, activeGroup, searchArea
+local progress, navigation, panel, activeStep, activeGroup, searchArea, character, pendingID, blocked
 local initialized, refreshQueued
 local actions = { prendre = "Prendre", objectif = "Objectif", rendre = "Rendre", aller = "Aller" }
+
+local function bindCharacter(id, legacy)
+    if type(WoWRoadCharacters[id]) ~= "table" then
+        local old = type(WoWPexProgress) == "table" and WoWPexProgress or {}
+        WoWRoadCharacters[id] = { panelPosition = old.panelPosition, routes = legacy and old.routes or {} }
+    end
+    character = WoWRoadCharacters[id]
+    WoWPexProgress = nil
+    pendingID = nil
+    character.questsTurnedIn = type(character.questsTurnedIn) == "table" and character.questsTurnedIn or {}
+    Game.readCompletedQuests(character.questsTurnedIn)
+    progress = addon.Progress.new(WoWPexRoute, character, Game)
+    navigation = addon.Navigation.new(character)
+end
+
+local function findCharacter()
+    local id = Game.characterID()
+    pendingID = nil
+    if not id then return end
+    if type(WoWRoadCharacters[id]) ~= "table" and type(WoWPexProgress) == "table"
+        and type(WoWPexProgress.routes) == "table" and next(WoWPexProgress.routes) then
+        pendingID = id
+        return
+    end
+    bindCharacter(id, false)
+end
 
 local function button(frame, label, width, callback)
     local control = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
@@ -25,8 +51,9 @@ local function panelDimensions()
 end
 
 local function placePanel(frame)
-    local saved = WoWPexProgress.panelPosition
+    local saved = character and character.panelPosition
     local width, height = panelDimensions()
+    frame:ClearAllPoints()
     if width and type(saved) == "table" and isFraction(saved.x) and isFraction(saved.y) then
         frame:SetPoint("CENTER", UIParent, "BOTTOMLEFT", saved.x * width, saved.y * height)
     else
@@ -36,11 +63,12 @@ end
 
 local function savePanelPosition(frame)
     frame:StopMovingOrSizing()
+    if not character then return end
     local x, y = Game.call(frame.GetCenter, frame)
     local width, height = panelDimensions()
     if width and type(x) == "number" and type(y) == "number" then
         x, y = x / width, y / height
-        if isFraction(x) and isFraction(y) then WoWPexProgress.panelPosition = { x = x, y = y } end
+        if isFraction(x) and isFraction(y) then character.panelPosition = { x = x, y = y } end
     end
 end
 
@@ -75,15 +103,27 @@ local function makePanel()
     frame.status:SetJustifyH("LEFT")
     frame.status:SetTextColor(.70, .80, .74)
 
+    local function chooseLegacy(resume)
+        if pendingID and pendingID == Game.characterID() then
+            bindCharacter(pendingID, resume)
+            placePanel(frame)
+            addon.refresh()
+        end
+    end
+    frame.resume = button(frame, "Reprendre", 95, function() chooseLegacy(true) end)
+    frame.resume:SetPoint("BOTTOMLEFT", 10, 9)
+    frame.restart = button(frame, "Repartir du début", 135, function() chooseLegacy(false) end)
+    frame.restart:SetPoint("LEFT", frame.resume, "RIGHT", 5, 0)
+
     frame.done = button(frame, "Terminé", 74, function()
-        if activeStep and not activeGroup then
+        if activeStep and not activeGroup and not blocked then
             progress:finish(activeStep, "termine")
             addon.refresh()
         end
     end)
     frame.done:SetPoint("BOTTOMLEFT", 10, 9)
     frame.skip = button(frame, "Passer", 65, function()
-        if activeStep and not activeGroup then
+        if activeStep and not activeGroup and not blocked then
             progress:skip(activeStep)
             addon.refresh()
         end
@@ -131,37 +171,51 @@ local function paint(step, index, reason, guidance, group)
         else
             local mapID = step.point and step.point.uiMapId
             if type(mapID) == "number" and mapID > 0 then info[#info + 1] = Game.mapName(mapID) end
-            info[#info + 1] = "Destination à préciser · " .. step.id
+            if not blocked then info[#info + 1] = "Destination à préciser · " .. step.id end
         end
         if reason then info[#info + 1] = reason end
         if guidance then info[#info + 1] = guidance end
         status = table.concat(info, "\n")
     else
         title = "WoWRoad"
-        text = progress and "Route terminée." or "Aucune route valide. Vérifie le fichier Route.lua."
+        if pendingID then
+            text = "Ancienne progression sans propriétaire identifié. Reprendre l’associe à ce personnage."
+        elseif not character then
+            text = "En attente de l’identifiant du personnage."
+        else
+            text = progress and "Route terminée." or "Aucune route valide. Vérifie le fichier Route.lua."
+        end
         status = ""
     end
     if panel.title:GetText() ~= title then panel.title:SetText(title) end
     if panel.text:GetText() ~= text then panel.text:SetText(text) end
     if panel.status:GetText() ~= status then panel.status:SetText(status) end
     panel:SetHeight(87 + panel.text:GetStringHeight() + panel.status:GetStringHeight())
-    panel.done:SetShown(step ~= nil and group == nil)
-    panel.skip:SetShown(step and not group and Rules.skippable(step) or false)
+    panel.resume:SetShown(pendingID ~= nil)
+    panel.restart:SetShown(pendingID ~= nil)
+    panel.done:SetShown(step ~= nil and group == nil and not blocked)
+    panel.skip:SetShown(step and not group and not blocked and Rules.skippable(step) or false)
     panel.map:SetShown(step and navigation.mapID ~= nil or false)
     panel.map:SetEnabled(not Game.inCombat())
     panel.follow:SetShown(step and navigation.canFollow or false)
 end
 
 function addon.refresh()
-    local step, index, reason, group
-    if progress then step, index, reason, group = progress:update() end
+    if not character then
+        findCharacter()
+        if character and panel then placePanel(panel) end
+    end
+    local step, index, reason, group, waiting
+    if progress then step, index, reason, group, waiting = progress:update() end
     activeStep, activeGroup = step, group
+    blocked = waiting or (progress and progress.retake ~= nil)
     local destination = group and group.destination or step
+    if waiting then destination = nil end
     local guidance = navigation and navigation:update(destination)
     if searchArea then
         local area
         if group then area = group.area
-        elseif step then area = progress.groups.areas[step.searchAreaId] end
+        elseif step and not waiting then area = progress.groups.areas[step.searchAreaId] end
         searchArea:update(area)
     end
     paint(step, index, reason, guidance, group)
@@ -188,19 +242,21 @@ end
 frame:SetScript("OnEvent", function(_, event, id, arg2)
     if event == "ADDON_LOADED" then
         if id ~= name then return end
-        WoWPexProgress = type(WoWPexProgress) == "table" and WoWPexProgress or {}
-        WoWPexProgress.groupTest = nil
-        progress = addon.Progress.new(WoWPexRoute, WoWPexProgress, Game)
-        navigation = addon.Navigation.new(WoWPexProgress)
+        WoWRoadCharacters = type(WoWRoadCharacters) == "table" and WoWRoadCharacters or {}
         searchArea = addon.SearchArea.new()
         return
     end
     if event == "PLAYER_ENTERING_WORLD" and not initialized then
         initialized = true
-        C_Timer.NewTicker(1, function() if activeStep then queueRefresh() end end)
+        C_Timer.NewTicker(1, function() if activeStep or not character then queueRefresh() end end)
     end
     if event == "USER_WAYPOINT_UPDATED" and navigation then navigation:waypointChanged() end
-    if progress then progress:questEvent(event, id, arg2) end
+    if progress then
+        progress:questEvent(event, id, arg2)
+    elseif character and event == "QUEST_TURNED_IN" and (not issecretvalue or not issecretvalue(id))
+        and type(id) == "number" then
+        character.questsTurnedIn[id] = true
+    end
     if initialized then queueRefresh() end
 end)
 
@@ -214,6 +270,12 @@ SlashCmdList.WOWROAD = function(command)
         print(("WoWRoad · %s · %s"):format(activeGroup and ("groupe " .. activeGroup.id)
             or activeStep and ("étape " .. activeStep.id) or "—",
             searchArea and searchArea:diagnostic() or "Zone de test indisponible."))
+    elseif command == "repartir" and progress then
+        print("WoWRoad · /wowroad repartir confirmer pour réinitialiser cette route sur ce personnage.")
+    elseif command == "repartir confirmer" and progress then
+        progress:reset()
+        addon.refresh()
+        panel:Show()
     elseif panel then
         panel:SetShown(not panel:IsShown())
     end

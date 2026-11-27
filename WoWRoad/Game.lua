@@ -14,6 +14,19 @@ local function call(fn, ...)
 end
 Game.call = call
 
+function Game.characterID()
+    local guid = call(UnitGUID, "player")
+    if type(guid) == "string" and guid:match("^Player%-") then return guid end
+end
+
+function Game.readCompletedQuests(history)
+    local ids = call((C_QuestLog or {}).GetAllCompletedQuestIDs)
+    if type(ids) ~= "table" then return end
+    for _, id in ipairs(ids) do
+        if visible(id) and type(id) == "number" and id > 0 then history[id] = true end
+    end
+end
+
 local function field(object, key)
     return call(function()
         local value = object[key]
@@ -31,10 +44,8 @@ end
 function Game.quest(questID)
     local log = C_QuestLog or {}
     local active = call(log.IsOnQuest, questID)
-    local state = {
-        active = active,
-        turnedIn = active == false and call(log.IsQuestFlaggedCompleted, questID) == true,
-    }
+    local state = { active = active }
+    if active == false then state.turnedIn = call(log.IsQuestFlaggedCompleted, questID) end
     if active ~= true then return state end
     state.complete = call(log.IsComplete, questID) == true or call(log.ReadyForTurnIn, questID) == true
     local source = call(log.GetQuestObjectives, questID)

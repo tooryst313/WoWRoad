@@ -35,18 +35,17 @@ function Groups.new(route, positions)
     return self
 end
 
-function Groups:read(entry, game, signals)
-    local journal, lineUses, rows = {}, {}, {}
+function Groups:read(entry, journal)
+    local lineUses, rows = {}, {}
     for i, step in ipairs(entry.steps) do
         local id = step.questId
-        if not journal[id] then journal[id] = game.quest(id) end
         local state = journal[id]
         local line = Rules.matchObjective(step, state.rows)
         if line then lineUses[line] = (lineUses[line] or 0) + 1 end
         rows[i] = {
             step = step,
             line = line,
-            questDone = signals[id] == "turnedIn" or state.turnedIn or state.complete,
+            questDone = state.turnedIn or state.complete,
         }
     end
 
