@@ -1,4 +1,5 @@
 local _, addon = ...
+local Rules = addon.Rules
 local Game = {}
 addon.Game = Game
 
@@ -86,12 +87,24 @@ function Game.distanceTo(point)
 end
 
 function Game.questLocation(step, point)
-    local log, map = C_QuestLog or {}, C_Map or {}
-    if step.action ~= "objectif" or call(log.IsOnQuest, step.questId) ~= true then return end
+    local log = C_QuestLog or {}
+    if step.action ~= "objectif" or not point then return end
+    local quest = Game.quest(step.questId)
+    if quest.active ~= true or not quest.rows then return end
+    -- Un point Blizzard est associé à la quête, sans identifiant de ligne.
+    local pending
+    for _, row in ipairs(quest.rows) do
+        if not row.finished then
+            if pending then return end
+            pending = row
+        end
+    end
+    if not pending then return end
+    local matched, hasTerms = Rules.matchObjective(step, quest.rows)
+    if hasTerms and matched ~= pending then return end
     local mapID, x, y = call(log.GetNextWaypoint, step.questId)
     if type(mapID) ~= "number" or type(x) ~= "number" or type(y) ~= "number" then
-        mapID = point and point.uiMapId or call(map.GetBestMapForUnit, "player")
-        if not mapID then return end
+        mapID = point.uiMapId
         local pois = call(log.GetQuestsOnMap, mapID)
         if type(pois) ~= "table" then return end
         for _, poi in ipairs(pois) do
@@ -106,12 +119,10 @@ function Game.questLocation(step, point)
         end
     end
     if type(x) ~= "number" or type(y) ~= "number" or x < 0 or x > 1 or y < 0 or y > 1 or (x == 0 and y == 0) then return end
-    if point then
-        if mapID ~= point.uiMapId then return end
-        local a, b = call(CreateVector2D, x, y), call(CreateVector2D, point.x / 100, point.y / 100)
-        local distance = a and b and Game.worldDistance(mapID, a, b)
-        if not distance or distance > 100 then return end
-    end
+    if mapID ~= point.uiMapId then return end
+    local a, b = call(CreateVector2D, x, y), call(CreateVector2D, point.x / 100, point.y / 100)
+    local distance = a and b and Game.worldDistance(mapID, a, b)
+    if not distance or distance > 100 then return end
     return mapID
 end
 
@@ -132,6 +143,15 @@ function Game.setWaypoint(point)
     if call(map.CanSetUserWaypointOnMap, point.uiMapId) ~= true then return end
     local waypoint = call(UiMapPoint and UiMapPoint.CreateFromCoordinates, point.uiMapId, point.x / 100, point.y / 100)
     return waypoint and call(map.SetUserWaypoint, waypoint) == true
+end
+
+function Game.waypointTracked()
+    return call((C_SuperTrack or {}).IsSuperTrackingUserWaypoint)
+end
+
+function Game.trackWaypoint(enabled)
+    call((C_SuperTrack or {}).SetSuperTrackedUserWaypoint, enabled)
+    return Game.waypointTracked() == enabled
 end
 
 function Game.inCombat()

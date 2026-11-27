@@ -12,19 +12,53 @@ local function button(frame, label, width, callback)
     return control
 end
 
+local function isFraction(value)
+    return type(value) == "number" and value >= 0 and value <= 1
+end
+
+local function panelDimensions()
+    local width = Game.call(UIParent.GetWidth, UIParent)
+    local height = Game.call(UIParent.GetHeight, UIParent)
+    if type(width) == "number" and width > 0 and type(height) == "number" and height > 0 then
+        return width, height
+    end
+end
+
+local function placePanel(frame)
+    local saved = WoWPexProgress.panelPosition
+    local width, height = panelDimensions()
+    if width and type(saved) == "table" and isFraction(saved.x) and isFraction(saved.y) then
+        frame:SetPoint("CENTER", UIParent, "BOTTOMLEFT", saved.x * width, saved.y * height)
+    else
+        frame:SetPoint("LEFT", UIParent, "LEFT", 28, 35)
+    end
+end
+
+local function savePanelPosition(frame)
+    frame:StopMovingOrSizing()
+    local x, y = Game.call(frame.GetCenter, frame)
+    local width, height = panelDimensions()
+    if width and type(x) == "number" and type(y) == "number" then
+        x, y = x / width, y / height
+        if isFraction(x) and isFraction(y) then WoWPexProgress.panelPosition = { x = x, y = y } end
+    end
+end
+
 local function makePanel()
     local frame = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
     frame:SetWidth(320)
-    frame:SetPoint("RIGHT", UIParent, "RIGHT", -50, 105)
     frame:SetClampedToScreen(true)
+    placePanel(frame)
     frame:SetMovable(true)
     frame:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
     frame:SetBackdropColor(.07, .09, .09, .93)
     frame:SetBackdropBorderColor(.37, .49, .43, 1)
     frame:EnableMouse(true)
     frame:RegisterForDrag("LeftButton")
-    frame:SetScript("OnDragStart", frame.StartMoving)
-    frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+    frame:SetScript("OnDragStart", function(self)
+        if not Game.inCombat() then self:StartMoving() end
+    end)
+    frame:SetScript("OnDragStop", savePanelPosition)
 
     frame.title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     frame.title:SetPoint("TOPLEFT", 12, -10)
@@ -41,24 +75,29 @@ local function makePanel()
     frame.status:SetJustifyH("LEFT")
     frame.status:SetTextColor(.70, .80, .74)
 
-    frame.done = button(frame, "Terminé", 84, function()
+    frame.done = button(frame, "Terminé", 74, function()
         if activeStep then
             progress:finish(activeStep, "termine")
             addon.refresh()
         end
     end)
     frame.done:SetPoint("BOTTOMLEFT", 10, 9)
-    frame.skip = button(frame, "Passer", 75, function()
+    frame.skip = button(frame, "Passer", 65, function()
         if activeStep then
             progress:skip(activeStep)
             addon.refresh()
         end
     end)
     frame.skip:SetPoint("LEFT", frame.done, "RIGHT", 5, 0)
-    frame.map = button(frame, "Carte", 70, function()
+    frame.map = button(frame, "Carte", 58, function()
         if navigation then navigation:openMap() end
     end)
     frame.map:SetPoint("BOTTOMRIGHT", -10, 9)
+    frame.follow = button(frame, "Suivre", 64, function()
+        if navigation then navigation:follow() end
+        addon.refresh()
+    end)
+    frame.follow:SetPoint("RIGHT", frame.map, "LEFT", -5, 0)
     return frame
 end
 
@@ -68,12 +107,18 @@ local function paint(step, index, reason, guidance)
     if step then
         title = ("WoWRoad · %d/%d"):format(index, #progress.route.steps)
         text = actions[step.action] .. (step.questName and " · " .. step.questName or "") .. "\n" .. step.instruction
-        status = reason or ""
-        if guidance then status = status .. "\n" .. guidance end
         local point = Rules.reliablePoint(step)
+        local info = {}
         if point then
-            status = status .. ("\n%s · %.2f / %.2f"):format(Game.mapName(point.uiMapId), point.x, point.y)
+            info[#info + 1] = ("%s · %.2f / %.2f"):format(Game.mapName(point.uiMapId), point.x, point.y)
+        else
+            local mapID = step.point and step.point.uiMapId
+            if type(mapID) == "number" and mapID > 0 then info[#info + 1] = Game.mapName(mapID) end
+            info[#info + 1] = "Destination à préciser · " .. step.id
         end
+        if reason then info[#info + 1] = reason end
+        if guidance then info[#info + 1] = guidance end
+        status = table.concat(info, "\n")
     else
         title = "WoWRoad"
         text = progress and "Route terminée." or "Aucune route valide. Vérifie le fichier Route.lua."
@@ -87,6 +132,7 @@ local function paint(step, index, reason, guidance)
     panel.skip:SetShown(step and Rules.skippable(step) or false)
     panel.map:SetShown(step and navigation.mapID ~= nil or false)
     panel.map:SetEnabled(not Game.inCombat())
+    panel.follow:SetShown(step and navigation.canFollow or false)
 end
 
 function addon.refresh()
@@ -110,7 +156,7 @@ local frame = CreateFrame("Frame")
 for _, event in ipairs({
     "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "QUEST_ACCEPTED", "QUEST_LOG_UPDATE", "QUEST_REMOVED",
     "QUEST_TURNED_IN", "QUEST_WATCH_UPDATE", "QUEST_POI_UPDATE", "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED",
-    "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_ENABLED", "USER_WAYPOINT_UPDATED",
+    "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_ENABLED", "USER_WAYPOINT_UPDATED", "SUPER_TRACKING_CHANGED",
 }) do
     frame:RegisterEvent(event)
 end

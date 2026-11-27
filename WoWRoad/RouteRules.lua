@@ -33,20 +33,21 @@ end
 function Rules.matchObjective(step, rows)
     local mapping = journal[step.questId]
     local terms = step.journalText and { step.journalText } or mapping and mapping[step.objectiveId]
-    if not terms or not rows then return end
+    if not terms then return end
+    if not rows then return nil, true end
     local matched
     for _, row in ipairs(rows) do
         local title = normalize(row.text)
         for _, term in ipairs(terms) do
             local forge = step.questId == 97952 and not step.journalText
             if title:find(normalize(term), 1, true) and (not forge or title:find(" 20 ", 1, true)) then
-                if matched then return end
+                if matched then return nil, true end
                 matched = row
                 break
             end
         end
     end
-    return matched
+    return matched, true
 end
 
 function Rules.reliablePoint(step)
