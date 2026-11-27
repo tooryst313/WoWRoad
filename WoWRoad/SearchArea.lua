@@ -1,15 +1,8 @@
 local _, addon = ...
-local Game, Rules = addon.Game, addon.Rules
+local Game = addon.Game
 local SearchArea = {}
 SearchArea.__index = SearchArea
 addon.SearchArea = SearchArea
-
-local prototypeMap, radius, segments = 1420, 60, 48
-local circle = {}
-for i = 0, segments do
-    local angle = i * 2 * math.pi / segments
-    circle[i + 1] = { x = radius * math.cos(angle), y = radius * math.sin(angle) }
-end
 
 local function finite(value)
     return type(value) == "number" and value == value and math.abs(value) < math.huge
@@ -78,28 +71,16 @@ local function minimapCenter(mapID)
     return worldID, north, west, zoomRadius, math.sin(facing), math.cos(facing)
 end
 
-local function mapVertex(mapID, x, y)
-    return project(mapID, Game.call(CreateVector2D, x / 100, y / 100))
-end
-
-local function projectOutline(mapID, area, point)
+local function projectOutline(area)
     local outline, worldID = {}, nil
-    if area then
-        for i, vertex in ipairs(area.vertices) do
-            local id, north, west = mapVertex(mapID, vertex[1], vertex[2])
-            if id == nil or (worldID ~= nil and id ~= worldID) then return end
-            worldID = id
-            outline[i] = { north = north, west = west }
-        end
-        outline[#outline + 1] = outline[1]
-    else
-        local id, north, west = mapVertex(mapID, point.x, point.y)
-        if id == nil then return end
+    for i, vertex in ipairs(area.vertices) do
+        local mapPosition = Game.call(CreateVector2D, vertex[1] / 100, vertex[2] / 100)
+        local id, north, west = project(area.uiMapId, mapPosition)
+        if id == nil or (worldID ~= nil and id ~= worldID) then return end
         worldID = id
-        for i, vertex in ipairs(circle) do
-            outline[i] = { north = north + vertex.y, west = west - vertex.x }
-        end
+        outline[i] = { north = north, west = west }
     end
+    outline[#outline + 1] = outline[1]
     return outline, worldID
 end
 
@@ -136,10 +117,10 @@ end
 
 local function draw(self)
     if Game.call(Minimap.IsVisible, Minimap) ~= true then return self:hide("Mini-carte masquée.") end
-    local worldID, north, west, view, sin, cos = minimapCenter(self.mapID)
+    local worldID, north, west, view, sin, cos = minimapCenter(self.area.uiMapId)
     if worldID == nil then return self:hide(north) end
     if not self.outline then
-        self.outline, self.worldID = projectOutline(self.mapID, self.area, self.point)
+        self.outline, self.worldID = projectOutline(self.area)
     end
     if not self.outline or worldID ~= self.worldID then
         return self:hide("Projection du contour indisponible.")
@@ -154,13 +135,6 @@ local function draw(self)
     local clip = view - 1.5 / math.min(sx, sy)
     if clip <= 0 then return self:hide("Dimensions de la mini-carte indisponibles.") end
     local ax, ay = screenPosition(self.outline[1], north, west, sin, cos)
-    if self.point then
-        -- Le premier sommet du cercle est 60 yards à l’est de son centre.
-        local x, y = ax - radius * cos, ay + radius * sin
-        if x * x + y * y >= (clip + radius)^2 then
-            return self:hide("Contour hors champ. Rapproche-toi du repère.")
-        end
-    end
     local count = #self.outline - 1
     local drawn = 0
     self.drawn = true
@@ -186,9 +160,9 @@ local function draw(self)
     end
     for index = count + 1, #self.lines do self.lines[index]:Hide() end
     self.drawn = drawn > 0
-    self.status = self.drawn and ("Contour dessiné : %d segments."):format(drawn)
+    local status = self.drawn and ("Contour dessiné : %d segments."):format(drawn)
         or "Contour hors champ. Recule le zoom de la mini-carte."
-    if self.area then self.status = self.area.id .. " · " .. self.status end
+    self.status = self.area.id .. " · " .. status
 end
 
 function SearchArea:draw()
@@ -211,20 +185,14 @@ function SearchArea:create()
 end
 
 function SearchArea:diagnostic()
-    if self.frame and self.mapID then self:draw() end
+    if self.frame and self.area then self:draw() end
     return self.status or "Aucun contour associé à cette étape."
 end
 
-function SearchArea:update(step, area, grouped)
-    local point
-    if not grouped and not area and step and step.action == "objectif" and step.questId == 376 and step.objectiveId == "Item:2" then
-        point = Rules.reliablePoint(step)
-        if point and point.uiMapId ~= prototypeMap then point = nil end
-    end
-    if point ~= self.point or area ~= self.area then self.outline = nil end
-    self.point, self.area = point, area
-    self.mapID = area and area.uiMapId or (point and prototypeMap)
-    if not self.mapID then
+function SearchArea:update(area)
+    if area ~= self.area then self.outline = nil end
+    self.area = area
+    if not area then
         self:hide()
         if self.frame then
             self.frame:Hide()

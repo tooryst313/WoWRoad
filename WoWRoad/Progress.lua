@@ -20,7 +20,7 @@ local function validRoute(route)
     return true
 end
 
-function Progress.new(route, saved, game, testGroupID)
+function Progress.new(route, saved, game)
     if not validRoute(route) then return end
     local positions = {}
     local quests = {}
@@ -30,8 +30,6 @@ function Progress.new(route, saved, game, testGroupID)
     end
     local groups = addon.Groups.new(route, positions)
     if not groups then return end
-    local testGroup = testGroupID and groups.byID[testGroupID]
-    if testGroupID and (not testGroup or testGroup.data.testEntry ~= true) then return end
     saved.routes = type(saved.routes) == "table" and saved.routes or {}
     local state = saved.routes[route.routeId]
     if type(state) ~= "table" then
@@ -42,7 +40,7 @@ function Progress.new(route, saved, game, testGroupID)
     state.revision = route.revision
     local self = setmetatable({
         route = route, state = state, game = game, signals = {},
-        positions = positions, quests = quests, groups = groups, firstOpen = testGroup and testGroup.first or 1,
+        positions = positions, quests = quests, groups = groups, firstOpen = 1,
     }, Progress)
     self:active()
     return self
