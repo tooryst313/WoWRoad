@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: WoWRoad
 ## Notes: Essai de guide de route perso.
-## Version: 0.1.4
+## Version: 0.1.5
 ## SavedVariables: WoWRoadCharacters
 ## SavedVariablesPerCharacter: WoWPexProgress
 

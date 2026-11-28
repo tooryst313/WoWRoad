@@ -2,6 +2,8 @@ local name, addon = ...
 local Game, Rules = addon.Game, addon.Rules
 local progress, navigation, panel, activeStep, activeGroup, searchArea, character, pendingID, blocked
 local initialized, refreshQueued
+local finalChecks = 0
+local maxFinalChecks = 3
 local actions = { prendre = "Prendre", objectif = "Objectif", rendre = "Rendre", aller = "Aller" }
 
 local function bindCharacter(id, legacy)
@@ -72,6 +74,19 @@ local function savePanelPosition(frame)
     end
 end
 
+local function restartRoute()
+    if not progress then return end
+    progress:reset()
+    finalChecks = 0
+    navigation = addon.Navigation.new(character)
+    addon.refresh()
+    panel:Show()
+end
+
+local function canConfirm(step)
+    return step and step.action == "aller" and not step.condition and not blocked
+end
+
 local function makePanel()
     local frame = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
     frame:SetWidth(320)
@@ -92,6 +107,8 @@ local function makePanel()
     frame.title:SetPoint("TOPLEFT", 12, -10)
     frame.close = button(frame, "×", 23, function() frame:Hide() end)
     frame.close:SetPoint("TOPRIGHT", -7, -6)
+    frame.recommencer = button(frame, "Recommencer", 105, restartRoute)
+    frame.recommencer:SetPoint("RIGHT", frame.close, "LEFT", -5, 0)
 
     frame.text = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     frame.text:SetPoint("TOPLEFT", 12, -37)
@@ -116,7 +133,7 @@ local function makePanel()
     frame.restart:SetPoint("LEFT", frame.resume, "RIGHT", 5, 0)
 
     frame.done = button(frame, "Terminé", 74, function()
-        if activeStep and not activeGroup and not blocked then
+        if canConfirm(activeStep) then
             progress:finish(activeStep, "termine")
             addon.refresh()
         end
@@ -164,7 +181,7 @@ local function paint(step, index, reason, guidance, group)
         title = ("WoWRoad · %d/%d"):format(index, #progress.route.steps)
         text = group and groupText(group)
             or actions[step.action] .. (step.questName and " · " .. step.questName or "") .. "\n" .. step.instruction
-        local point = Rules.reliablePoint(group and group.destination or step)
+        local point = navigation.target
         local info = {}
         if point then
             info[#info + 1] = ("%s · %.2f / %.2f"):format(Game.mapName(point.uiMapId), point.x, point.y)
@@ -185,7 +202,7 @@ local function paint(step, index, reason, guidance, group)
         else
             text = progress and "Route terminée." or "Aucune route valide. Vérifie le fichier Route.lua."
         end
-        status = ""
+        status = guidance or ""
     end
     if panel.title:GetText() ~= title then panel.title:SetText(title) end
     if panel.text:GetText() ~= text then panel.text:SetText(text) end
@@ -193,7 +210,8 @@ local function paint(step, index, reason, guidance, group)
     panel:SetHeight(87 + panel.text:GetStringHeight() + panel.status:GetStringHeight())
     panel.resume:SetShown(pendingID ~= nil)
     panel.restart:SetShown(pendingID ~= nil)
-    panel.done:SetShown(step ~= nil and group == nil and not blocked)
+    panel.recommencer:SetShown(progress ~= nil)
+    panel.done:SetShown(canConfirm(step) == true)
     panel.skip:SetShown(step and not group and not blocked and Rules.skippable(step) or false)
     panel.map:SetShown(step and navigation.mapID ~= nil or false)
     panel.map:SetEnabled(not Game.inCombat())
@@ -208,6 +226,7 @@ function addon.refresh()
     local step, index, reason, group, waiting
     if progress then step, index, reason, group, waiting = progress:update() end
     activeStep, activeGroup = step, group
+    if step then finalChecks = 0 end
     blocked = waiting or (progress and progress.retake ~= nil)
     local destination = group and group.destination or step
     if waiting then destination = nil end
@@ -248,9 +267,15 @@ frame:SetScript("OnEvent", function(_, event, id, arg2)
     end
     if event == "PLAYER_ENTERING_WORLD" and not initialized then
         initialized = true
-        C_Timer.NewTicker(1, function() if activeStep or not character then queueRefresh() end end)
+        C_Timer.NewTicker(1, function()
+            local settling = not activeStep and navigation and navigation:hasGuidance() and finalChecks < maxFinalChecks
+            if settling then finalChecks = finalChecks + 1 end
+            if activeStep or not character or settling then
+                if navigation then navigation:retry() end
+                queueRefresh()
+            end
+        end)
     end
-    if event == "USER_WAYPOINT_UPDATED" and navigation then navigation:waypointChanged() end
     if progress then
         progress:questEvent(event, id, arg2)
     elseif character and event == "QUEST_TURNED_IN" and (not issecretvalue or not issecretvalue(id))
@@ -266,16 +291,15 @@ SlashCmdList.WOWROAD = function(command)
         local version, build = Game.call(GetBuildInfo)
         print(("WoWRoad · client %s (%s) · route %s · étape %s"):format(
             version or "?", build or "?", progress and progress.route.revision or "?", activeStep and activeStep.id or "—"))
+        if navigation then print("WoWRoad · " .. navigation:diagnostic()) end
     elseif command == "zone" then
         print(("WoWRoad · %s · %s"):format(activeGroup and ("groupe " .. activeGroup.id)
             or activeStep and ("étape " .. activeStep.id) or "—",
-            searchArea and searchArea:diagnostic() or "Zone de test indisponible."))
+            searchArea and searchArea:diagnostic() or "Contour indisponible."))
     elseif command == "repartir" and progress then
         print("WoWRoad · /wowroad repartir confirmer pour réinitialiser cette route sur ce personnage.")
-    elseif command == "repartir confirmer" and progress then
-        progress:reset()
-        addon.refresh()
-        panel:Show()
+    elseif command == "repartir confirmer" then
+        restartRoute()
     elseif panel then
         panel:SetShown(not panel:IsShown())
     end

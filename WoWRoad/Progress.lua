@@ -104,7 +104,13 @@ end
 function Progress:questState(id, journal)
     if not journal[id] then
         local state = self.game.quest(id)
-        if self.signals[id] == "turnedIn" then state.active, state.turnedIn = false, true end
+        if self.signals[id] == "turnedIn" then
+            state.active, state.turnedIn = false, true
+        elseif self.signals[id] == "accepted" then
+            if state.active or state.turnedIn then self.signals[id] = nil
+            else state.active = true end
+        end
+        if state.active == false and state.turnedIn == nil and self.history[id] then state.turnedIn = true end
         if state.turnedIn then self.history[id] = true end
         journal[id] = state
     end
@@ -147,17 +153,12 @@ end
 
 local function check(self, step, state)
     if step.action == "aller" then return self:checkTravel(step) end
-
     if state.turnedIn then return true end
     if step.action == "prendre" then
-        return state.active == true or self.signals[step.questId] == "accepted", "En attente de la prise dans le journal."
+        return state.active == true, "En attente de la prise dans le journal."
     end
     if step.action == "rendre" then
-        if state.active == false then return false, "Quête absente du journal. Vérifie sa prise." end
         return false, state.complete and "Quête prête à rendre." or "En attente du rendu."
-    end
-    if state.active ~= true then
-        return false, "Quête absente du journal ou données en attente."
     end
     if state.complete then return true end
     local row = Rules.matchObjective(step, state.rows)
@@ -169,9 +170,28 @@ local function check(self, step, state)
     return false, state.rows and "Objectif à confirmer dans le journal." or "En attente des objectifs du journal."
 end
 
-function Progress:check(step)
-    local state = step.questId and self:questState(step.questId, {})
-    return check(self, step, state)
+function Progress:reopenObjective(turnIn, state, index)
+    if state.complete or not state.rows then return end
+    local take = self.priorTake[turnIn.id]
+    local first = take and self.positions[take.id] + 1 or 1
+    for i = first, index - 1 do
+        local step = self.route.steps[i]
+        if step.action == "objectif" and step.questId == turnIn.questId
+            and self.state.finished[step.id] ~= "ignore" then
+            local row = Rules.matchObjective(step, state.rows)
+            if row and row.finished == false then
+                local group = self.groups.byStep[step.id]
+                if group then
+                    for _, member in ipairs(group.steps) do self.state.finished[member.id] = nil end
+                else
+                    self.state.finished[step.id] = nil
+                end
+                self.firstOpen = math.min(self.firstOpen, group and group.first or i)
+                self.state.active = group and group.steps[1].id or step.id
+                return true
+            end
+        end
+    end
 end
 
 function Progress:update()
@@ -199,14 +219,16 @@ function Progress:update()
                     return self:missingQuest(step, state)
                 end
             end
-            local done, reason = check(self, step, state)
-            if not done then
-                if step.action == "prendre" and (state.active == nil or state.turnedIn == nil) then
-                    return step, index, "En attente de l’état de la quête.", nil, true
+            if step.action ~= "rendre" or not self:reopenObjective(step, state, index) then
+                local done, reason = check(self, step, state)
+                if not done then
+                    if step.action == "prendre" and (state.active == nil or state.turnedIn == nil) then
+                        return step, index, "En attente de l’état de la quête.", nil, true
+                    end
+                    return step, index, reason
                 end
-                return step, index, reason
+                self:finish(step, "termine")
             end
-            self:finish(step, "termine")
         end
     end
 end

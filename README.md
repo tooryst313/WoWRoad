@@ -4,8 +4,12 @@ WoWRoad est un essai de guide de route perso pour WoW Forever. Il lit une route 
 
 Version expérimentale, à utiliser à vos risques et périls. Le projet est indépendant de Blizzard. Usage personnel gratuit. Toute commercialisation nécessite un accord écrit préalable. Voir [LICENSE](LICENSE).
 
-**Build de référence** — WoW Forever `1.60.1.71139`, interface `16001`. Le groupe du Glas a été essayé en jeu sur la préversion 0.1.3-test.1. Le parcours normal, de la prise des quêtes au rendu, a été testé hors jeu sous Lua 5.1 avec des API simulées.
+**Build de référence** — WoW Forever `1.60.1.71139`, interface `16001`. La version 0.1.5 reprend le code Lua validé en jeu sous un manifeste local 0.1.4. Le parcours groupé a également été vérifié hors jeu sous Lua 5.1 avec des API simulées.
 
-Copiez le dossier `WoWRoad` dans `_forever_/Interface/AddOns/`, puis activez l’addon. Pour utiliser votre itinéraire, remplacez le fichier `WoWRoad/Route.lua` de démonstration par votre propre `Route.lua` définissant `WoWPexRoute`, puis rechargez l’interface.
+## Installer et utiliser
 
-[Code source de l’addon](WoWRoad/)
+Fermez WoW, puis copiez le dossier `WoWRoad` du ZIP dans `_forever_/Interface/AddOns/`. Pour une mise à jour, sauvegardez votre dossier WoWRoad et conservez votre `Route.lua` en remplaçant les fichiers de l’addon. Les sauvegardes de progression sont gérées par WoW dans `WTF`.
+
+Activez l’addon puis utilisez `/wowroad` pour afficher le panneau. Pour charger votre itinéraire, remplacez le `Route.lua` de démonstration par votre export définissant `WoWPexRoute`, puis faites `/reload`. Le journal valide les actions de quête et WoWRoad reprend par personnage et par route.
+
+[Aide](docs/utilisation.md) · [Développement et publication](docs/developpement.md) · [Historique des versions](CHANGELOG.md) · [Feuille de route](ROADMAP.md) · [Code de l’addon](WoWRoad/)

@@ -36,7 +36,8 @@ end
 
 local function xy(vector)
     if not vector then return end
-    local x, y = call(field(vector, "GetXY"), vector)
+    local x, y = field(vector, "x"), field(vector, "y")
+    if x == nil and y == nil then x, y = call(field(vector, "GetXY"), vector) end
     if type(x) ~= "number" or type(y) ~= "number" or x ~= x or y ~= y then return end
     return x, y
 end
@@ -152,7 +153,7 @@ function Game.getWaypoint()
     if not waypoint then return nil, true end
     local mapID = field(waypoint, "uiMapID")
     local x, y = xy(field(waypoint, "position"))
-    if not x or type(mapID) ~= "number" then return nil, false end
+    if not x or x < 0 or x > 1 or y < 0 or y > 1 or type(mapID) ~= "number" then return nil, false end
     return { uiMapId = mapID, x = x * 100, y = y * 100 }, true
 end
 
