@@ -48,7 +48,9 @@ function Game.quest(questID)
     local state = { active = active }
     if active == false then state.turnedIn = call(log.IsQuestFlaggedCompleted, questID) end
     if active ~= true then return state end
-    state.complete = call(log.IsComplete, questID) == true or call(log.ReadyForTurnIn, questID) == true
+    local complete, ready = call(log.IsComplete, questID), call(log.ReadyForTurnIn, questID)
+    if complete == true or ready == true then state.complete = true
+    elseif complete == false or ready == false then state.complete = false end
     local source = call(log.GetQuestObjectives, questID)
     if type(source) ~= "table" then return state end
     local rows = {}
@@ -65,6 +67,7 @@ function Game.quest(questID)
             fulfilled = counted and fulfilled or nil, required = counted and required or nil,
         }
     end
+    state.objectivesReadable = true
     if #rows > 0 then state.rows = rows end
     return state
 end

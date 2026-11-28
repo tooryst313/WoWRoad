@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const packageDir = process.argv[2] ? path.resolve(process.argv[2]) : path.join(root, 'WoWRoad');
+const wowpex = process.env.WOWPEX_REPO || path.join(root, '..', 'WoWPex');
+const project = (file) => path.join(wowpex, file);
+const { renderLua } = await import(pathToFileURL(project('app/addon.mjs')));
+const load = (file) => JSON.parse(fs.readFileSync(project(file), 'utf8'));
+const paladinBytes = fs.readFileSync(project('Routes/route-forever-paladin-reprouve-01-10.json'));
+assert.equal(createHash('sha256').update(paladinBytes).digest('hex'),
+  '60d4eda6060b1c74e64b9ec3d58ffb04dc00c65b5660d859dfed9dff168cdb9d');
+const paladin = JSON.parse(paladinBytes);
+const glas = load('examples/route-glas-groupe.json');
+const revision = structuredClone(paladin);
+revision.revision = 2;
+revision.steps.find((step) => step.id === 'niveau-2').condition = { kind: 'niveau', min: 2 };
+revision.steps.find((step) => step.id === 'apprendre-forge').condition = { kind: 'metier', skillId: 164, min: 1 };
+revision.steps.find((step) => step.id === 'depart-glas').condition = { kind: 'arrivee' };
+const objective = revision.steps.find((step) => step.id === 'q96607-objectif-Object:2');
+objective.journalText = 'repos amplifié';
+objective.optional = true;
+
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wowroad-test-'));
+const addon = path.join(temp, 'WoWRoad');
+fs.cpSync(packageDir, addon, { recursive: true });
+const manifest = fs.readFileSync(path.join(addon, 'WoWRoad.toc'), 'utf8');
+assert.match(manifest, /^## SavedVariablesPerCharacter: WoWPexProgress, WoWRoadReport\r?$/m);
+assert.doesNotMatch(manifest, /^Dynamic\.lua\r?$/m);
+for (const [name, route] of [['paladin', paladin], ['glas', glas], ['revision2', revision]])
+  fs.writeFileSync(path.join(temp, name + '.lua'), renderLua(route));
+const harness = fs.readFileSync(project('tests/forever-addon.lua'), 'utf8');
+const reportTest = fs.readFileSync(path.join(root, 'tests/report.lua'), 'utf8');
+const lua = project('runtime/tools/lua-binary/lua.exe');
+function run(script, mode) {
+  fs.writeFileSync(path.join(temp, 'test.lua'), script);
+  const result = spawnSync(lua, ['test.lua', mode], { cwd: temp, encoding: 'utf8' });
+  process.stdout.write(result.stdout || '');
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
+}
+const prelude = harness.slice(0, harness.indexOf('local packagedGlas'));
+const helpers = harness.slice(harness.indexOf('local function characterState()'), harness.indexOf('local first, second'));
+run(prelude + 'local reference = WoWPexRoute\n' + helpers + `
+equal(reference.routeId, "wowroad-demo")
+boot(reference)
+active("decouverte")
+equal(WoWRoadReport.sections.wowroad.data.routeId, "wowroad-demo")
+panel.done.OnClick(panel.done)
+flush()
+equal(state().active, nil)
+equal(WoWRoadReport.sections.wowroad.data.finished.decouverte, "termine")
+print("La démonstration du paquet démarre et le rapport suit sa progression.")
+`, 'demo');
+for (const [mode, fixture] of [['paquet', 'glas.lua'], ['paladin', 'paladin.lua']]) {
+  fs.copyFileSync(path.join(temp, fixture), path.join(addon, 'Route.lua'));
+  console.log(mode === 'paquet' ? 'Glas groupé' : 'Paladin original');
+  run(harness + '\n' + reportTest, mode);
+}
+console.log('Paquets fictifs et sorties Lua vérifiés dans ' + temp);

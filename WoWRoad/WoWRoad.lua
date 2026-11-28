@@ -5,6 +5,18 @@ local initialized, refreshQueued
 local finalChecks = 0
 local maxFinalChecks = 3
 local actions = { prendre = "Prendre", objectif = "Objectif", rendre = "Rendre", aller = "Aller" }
+local report = addon.Report.new(name, function()
+    if not progress then return { loaded = false } end
+    local finished = {}
+    for id, result in pairs(progress.state.finished) do
+        if type(id) == "string" and (result == "termine" or result == "ignore") then finished[id] = result end
+    end
+    return {
+        loaded = true, routeId = progress.route.routeId, revision = progress.route.revision,
+        activeStepId = progress.state.active, displayedStepId = activeStep and activeStep.id,
+        finished = finished,
+    }
+end)
 
 local function bindCharacter(id, legacy)
     if type(WoWRoadCharacters[id]) ~= "table" then
@@ -80,6 +92,7 @@ local function restartRoute()
     finalChecks = 0
     navigation = addon.Navigation.new(character)
     addon.refresh()
+    report:markProgress()
     panel:Show()
 end
 
@@ -136,6 +149,7 @@ local function makePanel()
         if canConfirm(activeStep) then
             progress:finish(activeStep, "termine")
             addon.refresh()
+            report:markProgress()
         end
     end)
     frame.done:SetPoint("BOTTOMLEFT", 10, 9)
@@ -143,6 +157,7 @@ local function makePanel()
         if activeStep and not activeGroup and not blocked then
             progress:skip(activeStep)
             addon.refresh()
+            report:markProgress()
         end
     end)
     frame.skip:SetPoint("LEFT", frame.done, "RIGHT", 5, 0)
@@ -225,6 +240,7 @@ function addon.refresh()
     end
     local step, index, reason, group, waiting
     if progress then step, index, reason, group, waiting = progress:update() end
+    if (step and step.id) ~= (activeStep and activeStep.id) then report:markProgress() end
     activeStep, activeGroup = step, group
     if step then finalChecks = 0 end
     blocked = waiting or (progress and progress.retake ~= nil)
@@ -250,6 +266,7 @@ local function queueRefresh()
 end
 
 local frame = CreateFrame("Frame")
+local routeEvents = {}
 for _, event in ipairs({
     "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "QUEST_ACCEPTED", "QUEST_LOG_UPDATE", "QUEST_REMOVED",
     "QUEST_TURNED_IN", "QUEST_WATCH_UPDATE", "QUEST_POI_UPDATE", "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED",
@@ -257,8 +274,14 @@ for _, event in ipairs({
     "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "MINIMAP_UPDATE_ZOOM",
 }) do
     frame:RegisterEvent(event)
+    routeEvents[event] = true
 end
+report:register(frame)
 frame:SetScript("OnEvent", function(_, event, id, arg2)
+    if not routeEvents[event] then
+        report:onEvent(event)
+        return
+    end
     if event == "ADDON_LOADED" then
         if id ~= name then return end
         WoWRoadCharacters = type(WoWRoadCharacters) == "table" and WoWRoadCharacters or {}
@@ -268,6 +291,7 @@ frame:SetScript("OnEvent", function(_, event, id, arg2)
     if event == "PLAYER_ENTERING_WORLD" and not initialized then
         initialized = true
         C_Timer.NewTicker(1, function()
+            report:schedule()
             local settling = not activeStep and navigation and navigation:hasGuidance() and finalChecks < maxFinalChecks
             if settling then finalChecks = finalChecks + 1 end
             if activeStep or not character or settling then
@@ -283,6 +307,7 @@ frame:SetScript("OnEvent", function(_, event, id, arg2)
         character.questsTurnedIn[id] = true
     end
     if initialized then queueRefresh() end
+    report:onEvent(event)
 end)
 
 SLASH_WOWROAD1 = "/wowroad"
