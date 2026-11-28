@@ -34,6 +34,9 @@ local function status(partial)
     return partial and "partial" or "ok"
 end
 
+Data.read, Data.scalar, Data.field = read, scalar, field
+Data.integer, Data.listSize, Data.status = integer, listSize, status
+
 function Data.client(name)
     local ok, version, build, _, interface = pcall(GetBuildInfo)
     local api = (C_AddOns or {}).GetAddOnMetadata or GetAddOnMetadata
@@ -49,6 +52,12 @@ function Data.identity(guid)
     local faction = read(UnitFactionGroup, "player")
     local level = scalar(read(UnitLevel, "player"))
     local xp, xpMax = scalar(read(UnitXP, "player")), scalar(read(UnitXPMax, "player"))
+    local validXP = integer(xp, 0) and integer(xpMax, 1) and xp <= xpMax
+    if not validXP and xp == 0 and xpMax == 0 then
+        local maxLevel = read(GetMaxLevelForPlayerExpansion)
+        validXP = integer(maxLevel, 1) and level == maxLevel
+    end
+    if not validXP then xp, xpMax = nil, nil end
     local data = { guid = guid, name = scalar(name), realm = scalar(realm), faction = scalar(faction),
         race = scalar(race), class = scalar(class), level = level, xp = xp, xpMax = xpMax }
     return data, status(not (data.name and data.realm and data.faction and data.race and data.class
@@ -72,68 +81,6 @@ function Data.position()
     return data, status(not (data.zone and data.x))
 end
 
-local function completedQuests(log)
-    local values = read(log.GetAllCompletedQuestIDs)
-    if type(values) ~= "table" then return end
-    local size = listSize(values)
-    if not size then return end
-    local ids, incomplete = {}, false
-    for i = 1, size do
-        local id = field(values, i)
-        if integer(id, 1) then ids[#ids + 1] = id else incomplete = true end
-    end
-    table.sort(ids)
-    return ids, incomplete
-end
-
-local function activeQuests(log)
-    local count = read(log.GetNumQuestLogEntries)
-    if not integer(count, 0) or type(log.GetInfo) ~= "function" then return end
-    local entries, incomplete = {}, false
-    for i = 1, count do
-        local entry = read(log.GetInfo, i)
-        local header = field(entry, "isHeader")
-        if header ~= true then
-            local id = field(entry, "questID")
-            if integer(id, 1) then
-                local state = Game.quest(id)
-                local quest = { questId = id, title = scalar(field(entry, "title")), complete = state.complete,
-                    objectives = state.objectivesReadable and (state.rows or {}) or nil }
-                if not quest.title or not quest.objectives or quest.complete == nil then incomplete = true end
-                for _, row in ipairs(quest.objectives or {}) do
-                    if row.finished == nil then incomplete = true end
-                end
-                entries[#entries + 1] = quest
-            else
-                incomplete = true
-            end
-        end
-    end
-    return entries, incomplete
-end
-
-function Data.quests(_, previous, scanCompleted, now)
-    local log = C_QuestLog or {}
-    local completed, completedStatus, completedCapturedAt
-    if not previous or scanCompleted then
-        local values, partial = completedQuests(log)
-        if values then
-            completed, completedStatus, completedCapturedAt = values, status(partial), now
-        elseif previous then
-            completed, completedStatus, completedCapturedAt = previous.completed, "unavailable", previous.completedCapturedAt
-        end
-    else
-        completed, completedStatus, completedCapturedAt = previous.completed, previous.completedStatus, previous.completedCapturedAt
-    end
-    local active, partialActive = activeQuests(log)
-    if not completed and not active then return end
-    return {
-        completed = completed, active = active,
-        completedStatus = completedStatus or "unavailable", completedCapturedAt = completedCapturedAt,
-        activeStatus = active and status(partialActive) or "unavailable",
-    }, status(completedStatus ~= "ok" or not active or partialActive)
-end
-
 function Data.professions()
     local skills = C_SkillInfo or {}
     local count = read(skills.GetNumSkillLines)
@@ -147,7 +94,10 @@ function Data.professions()
         else
             local id, rank = field(line, "skillID"), field(line, "rank")
             if integer(id, 1) and integer(rank, 0) then
+                local parent, categoryId = field(line, "parentSkillLineID"), field(line, "skillLineCategoryID")
                 lines[#lines + 1] = { skillId = id, rank = rank, category = category,
+                    parentSkillLineId = integer(parent, 1) and parent or nil,
+                    skillLineCategoryId = integer(categoryId, 1) and categoryId or nil,
                     name = scalar(field(line, "name")), maxRank = scalar(field(line, "maxRank")) }
             else
                 incomplete = true
@@ -155,42 +105,6 @@ function Data.professions()
         end
     end
     return lines, status(incomplete)
-end
-
-function Data.recipes()
-    local trade = C_TradeSkillUI or {}
-    local profession = scalar(read(trade.GetTradeSkillDisplayName)) or scalar(read(GetTradeSkillLine))
-    if type(profession) ~= "string" or profession == "" then return end
-    -- Les énumérateurs peuvent dépendre des API réellement présentes et du métier ouvert.
-    local ids = read(trade.GetAllRecipeIDs)
-    if type(ids) ~= "table" then ids = read(trade.GetFilteredRecipeIDs) end
-    local learned = {}
-    local size = type(ids) == "table" and listSize(ids)
-    if size and type(trade.GetRecipeInfo) == "function" then
-        for i = 1, size do
-            local id = field(ids, i)
-            if integer(id, 1) then
-                local info = read(trade.GetRecipeInfo, id)
-                if field(info, "learned") == true then
-                    learned[#learned + 1] = { recipeId = id, name = scalar(field(info, "name")) }
-                end
-            end
-        end
-    else
-        local count = read(GetNumTradeSkills)
-        if not integer(count, 0) or type(GetTradeSkillRecipeLink) ~= "function" then return end
-        for i = 1, count do
-            local link = read(GetTradeSkillRecipeLink, i)
-            local name, kind = Game.call(GetTradeSkillInfo, i)
-            if type(link) == "string" and (kind == "optimal" or kind == "medium" or kind == "easy" or kind == "trivial") then
-                local id = tonumber(link:match("|Henchant:(%d+)") or link:match("|Hspell:(%d+)"))
-                if integer(id, 1) then
-                    learned[#learned + 1] = { recipeId = id, name = scalar(name) }
-                end
-            end
-        end
-    end
-    return { profession = profession, learned = learned }, "partial"
 end
 
 function Data.talents()
@@ -304,23 +218,6 @@ end
 function Data.money()
     local value = read(GetMoney)
     if integer(value, 0) then return { copper = value }, "ok" end
-end
-
-function Data.flightPaths()
-    local mapID = read((C_Map or {}).GetBestMapForUnit, "player")
-    if not integer(mapID, 1) then return end
-    local locations = read((C_TaxiMap or {}).GetTaxiNodesForMap, mapID)
-    local count = type(locations) == "table" and listSize(locations)
-    if not count then return end
-    local nodes = {}
-    for i = 1, count do
-        local node = field(locations, i)
-        local id = field(node, "nodeID")
-        if integer(id, 1) and field(node, "isUndiscovered") == false then
-            nodes[#nodes + 1] = { nodeId = id, name = scalar(field(node, "name")) }
-        end
-    end
-    return { uiMapId = mapID, known = nodes }, "partial"
 end
 
 function Data.hearthstone()

@@ -1,27 +1,36 @@
 # Valider le rapport sur Forever
 
-Le candidat local `0.1.6-rapport-test.1` reprend le suivi des routes de `v0.1.5` et ajoute le rapport automatique du personnage. Le test vise Forever `1.60.1.71139`, interface `16001`.
+Candidat local `0.1.6-rapport-test.2`, pour Forever `1.60.1.71139`, interface `16001`. Le démoniste niveau 5 vérifie la reprise d’une route. Le chasseur niveau 32 vérifie que le rapport fonctionne aussi lorsqu’aucune route ne s’applique au personnage.
 
 ## Préparer l’essai après autorisation
 
-1. Fermer WoW et vérifier le SHA-256 du ZIP. Extraire le ZIP dans un dossier de test. Confirmer que `WoWRoad.toc` déclare `WoWRoadReport` en sauvegarde par personnage.
-2. Copier le dossier WoWRoad installé hors du dossier de jeu. Conserver le `Route.lua` personnel lors de la mise à jour des fichiers de l’addon. Relever son empreinte ainsi que celles des sauvegardes WoWRoad avant le premier démarrage.
-3. Choisir deux personnages aux états identifiables, par exemple un personnage ayant une route en cours et un autre ayant un niveau ou un journal de quêtes différent.
+1. Fermer WoW, vérifier le SHA-256 du ZIP candidat et l’extraire dans un dossier de test. Le manifeste `WoWRoad.toc` doit déclarer `WoWRoadReport` dans `SavedVariablesPerCharacter`.
+2. Sauvegarder hors du dossier de jeu l’addon installé, le `Route.lua` personnel et les fichiers SavedVariables de WoWRoad avant installation. Relever leurs empreintes. Conserver la route et les sauvegardes en place lors de la mise à jour.
+3. Préparer un dossier local pour les copies de contrôle. Après chaque `/reload`, déconnexion ou fermeture normale, lire le bloc `WoWRoadReport` dans `_forever_/WTF/Account/<compte>/<serveur>/<personnage>/SavedVariables/WoWRoad.lua`. Ouvrir le fichier comme texte et garder une copie par personnage et par essai.
 
-## Personnage A
+## Démoniste niveau 5
 
-1. Se connecter et utiliser `/wowroad etat`. Relever la révision et l’ID actif. Confirmer que le panneau reprend normalement et que le repère correspond à l’étape.
-2. Jouer une action ordinaire facile à reconnaître dans le rapport, par exemple obtenir un crédit de quête ou changer de zone. Relever un état observable du journal ou de l’inventaire.
-3. Faire `/reload`, puis consulter le fichier propre à A à l’aide d’un éditeur de texte. Le chemin attendu est `_forever_/WTF/Account/<compte>/<serveur>/<personnage>/SavedVariables/WoWRoad.lua`. Lire le bloc `WoWRoadReport`. Vérifier le schéma `wowroad.character-report/1`, le GUID de A, le build, la version de l’addon, `capturedAt`, `reason = "session-end"` et les sections `identity`, `quests` et `wowroad`. Le GUID, le journal et la progression doivent correspondre à A.
-4. Vérifier que l’étape et le guidage reprennent après le rechargement. Se déconnecter normalement et comparer le nouveau relevé sur disque.
+1. Se connecter et relever l’étape, la révision et le repère de la route en cours. Vérifier que le panneau et le guidage correspondent à l’action affichée.
+2. Faire progresser un objectif, si possible de zéro à un crédit, puis comparer son compteur au journal. Sur une quête prête à rendre, relever l’état au journal, faire un `/reload` et vérifier cet état dans le rapport. Effectuer ensuite le rendu. Dans le relevé suivant, vérifier que la quête a quitté le journal actif et que son rendu apparaît dans les données Blizzard.
+3. En jeu, relever le niveau, l’XP actuelle et maximale, l’argent et la position. Attendre quelques secondes pour laisser les événements être traités, puis faire `/reload`. Après le rechargement, ouvrir la copie du rapport et contrôler ces données. Vérifier que le guidage reprend à l’étape attendue compte tenu des actions réalisées.
+4. Se déplacer puis refermer le jeu normalement. Comparer le relevé de clôture à ce qui était visible en jeu. Vérifier que les dernières coordonnées exploitables restent associées à leur carte. Si une invocation est disponible, contrôler aussi le démon actif et ses compétences lisibles après l’avoir invoqué manuellement.
 
-## Personnage B
+## Chasseur niveau 32
 
-1. Se connecter avec un personnage différent. Comparer son état de route et son journal à ceux de A. Si possible, ouvrir manuellement une fenêtre de métier ou de vol pour observer les données réellement disponibles.
-2. Quitter le jeu normalement. Lire le `WoWRoadReport` du fichier propre à B. Vérifier que le GUID et les champs lus correspondent à B et que la progression de A est absente. Le fichier de A doit conserver son dernier relevé après sa déconnexion.
-3. Relever les sections `partial` ou `unavailable` ainsi que le contexte de lecture, notamment pour l’instance, les recettes, les vols et les talents. Pour un relevé conservé, vérifier que `dataCapturedAt` distingue l’ancienne lecture de la vérification récente.
+1. Se connecter sur le chasseur sans changer la route installée. Vérifier que le panneau ne reprend pas le parcours du démoniste. Relever le journal ouvert, un compteur en cours et une quête dont le rendu est connu, avec son ID si disponible. Après une nouvelle sauvegarde, chercher cet ID dans les rendus collectés. Si la liste est vide ou partielle, consigner ce que le journal et le rapport permettent de confirmer.
+2. Prendre une quête dont l’abandon est acceptable, puis l’abandonner manuellement. Vérifier qu’elle sort du journal. Contrôler dans le rapport que ce retrait est distinct d’un rendu. Si l’événement reste ambigu, le rapport doit refléter cette incertitude.
+3. Ouvrir manuellement un maître de vol et noter le nœud courant et quelques destinations proposées. Répéter avec un autre maître accessible. Vérifier que les destinations confirmées correspondent à celles des maîtres visités. Après reconnexion, contrôler que les observations précédentes restent présentes avec leurs dates, même sans rouvrir la fenêtre.
+4. Ouvrir manuellement la fenêtre d’alchimie et relever le rang ainsi qu’une recette apprise, ses composants et leurs quantités. Attendre l’affichage de la liste, appliquer un filtre puis fermer la fenêtre. Vérifier que la vue filtrée préserve les recettes déjà observées, avec leurs dates. Si une seconde fenêtre d’artisanat est accessible, contrôler que les deux métiers restent distincts.
+5. Invoquer le familier dans les conditions normales et comparer sa fiche et son grimoire au rapport après `/reload`. Le renvoyer, puis quitter le jeu normalement. Vérifier que l’absence de familier actif est représentée lorsqu’elle a pu être confirmée. Refaire à cette occasion le contrôle XP, argent et position du démoniste. Un zéro confirmé en jeu et une lecture indisponible doivent rester distincts.
 
-Les critères d’acceptation sont l’écriture du rapport sur les trois chemins de sauvegarde, l’isolation des deux personnages et la reprise de la route. Conserver les captures de rapport localement. Si l’essai doit être interrompu, fermer WoW, conserver une copie du rapport et restaurer le dossier d’addon sauvegardé. Une version ancienne peut cesser de conserver la variable `WoWRoadReport` dans ses sauvegardes.
+## Critères d’acceptation
+
+- Les copies portent le schéma `wowroad.character-report/1`, les bons GUID, le build et la version du candidat. Le rapport d’un personnage conserve son contenu après avoir joué l’autre.
+- `capturedAt` et les dates de section situent les mesures réelles. `finalizedAt` date la clôture lors de `/reload`, d’une déconnexion ou d’une fermeture normale, si l’heure est disponible. Un relevé conservé garde la date de son observation. Une clôture peut laisser les mesures inchangées.
+- Les vrais zéros et les listes vides effectivement observées restent représentables. Une lecture incomplète ou refusée reste signalée avec le statut approprié. Consigner la section, le déclencheur et ce que l’interface affichait pour chaque écart.
+- Le compteur de quête, le passage à « prête à rendre », le rendu et l’abandon sont contrôlés sur des actions observables. La reprise de la route, le repère et le rapport sans route fonctionnent. Les recettes, les vols et les compétences du familier sont comparés à l’interface native dans les contextes où ils sont accessibles.
+
+Garder les copies localement. Pour interrompre l’essai, fermer WoW, sauvegarder une copie des nouveaux rapports et restaurer l’addon précédent hors session. Une ancienne version dépourvue de déclaration `WoWRoadReport` peut cesser de conserver cette variable.
 
 ## Recette hors jeu
 

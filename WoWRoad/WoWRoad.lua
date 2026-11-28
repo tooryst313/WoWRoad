@@ -279,7 +279,7 @@ end
 report:register(frame)
 frame:SetScript("OnEvent", function(_, event, id, arg2)
     if not routeEvents[event] then
-        report:onEvent(event)
+        report:onEvent(event, id, arg2)
         return
     end
     if event == "ADDON_LOADED" then
@@ -307,7 +307,7 @@ frame:SetScript("OnEvent", function(_, event, id, arg2)
         character.questsTurnedIn[id] = true
     end
     if initialized then queueRefresh() end
-    report:onEvent(event)
+    report:onEvent(event, id, arg2)
 end)
 
 SLASH_WOWROAD1 = "/wowroad"

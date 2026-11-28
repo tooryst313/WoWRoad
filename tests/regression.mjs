@@ -61,4 +61,6 @@ for (const [mode, fixture] of [['paquet', 'glas.lua'], ['paladin', 'paladin.lua'
   console.log(mode === 'paquet' ? 'Glas groupé' : 'Paladin original');
   run(harness + '\n' + reportTest, mode);
 }
+for (const name of ['report-quests', 'report-context'])
+  run(fs.readFileSync(path.join(root, 'tests', name + '.lua'), 'utf8'), name);
 console.log('Paquets fictifs et sorties Lua vérifiés dans ' + temp);
