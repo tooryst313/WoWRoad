@@ -73,7 +73,7 @@ function Navigation:releaseQuest(questID)
     end
 end
 
-function Navigation:trackQuest(id)
+function Navigation:trackQuest(id, manual)
     local owned, call = self.owned, Game.call
     local track, log = C_SuperTrack or {}, C_QuestLog or {}
     local watch = call(log.GetQuestWatchType, id)
@@ -87,11 +87,13 @@ function Navigation:trackQuest(id)
         self.suppressTrack = true
     end
     if native == id and call(track.IsSuperTrackingQuest) == true then return true end
-    if self.questAttempted or self.suppressTrack or call(track.IsSuperTrackingAnything) ~= false then
+    local tracking = call(track.IsSuperTrackingAnything)
+    if type(tracking) ~= "boolean"
+        or (not manual and (self.questAttempted or self.suppressTrack or tracking)) then
         return false
     end
     self.questAttempted = true
-    if not watch and not self.suppressWatch and call(log.AddQuestWatch, id) == true then
+    if not manual and not watch and not self.suppressWatch and call(log.AddQuestWatch, id) == true then
         watch = call(log.GetQuestWatchType, id)
         if watch then owned.watch, owned.watchType = id, watch end
     end
@@ -110,39 +112,38 @@ function Navigation:clearPoint(current)
 end
 
 function Navigation:follow()
-    if not self.canFollow or Game.inCombat() then return end
+    if Game.inCombat() then return end
     local current, readable = Game.getWaypoint()
     if not readable or not samePoint(current, self.owned.point) then return end
     self.followAttempted = true
     self.followRefused = not Game.trackWaypoint(true)
 end
 
-function Navigation:pointStatus(continueTracking)
+function Navigation:pointStatus(continueTracking, manual)
     if Game.waypointTracked() == true then return "Suivi natif du repère WoWRoad." end
-    self.canFollow = true
     local track = C_SuperTrack or {}
-    if not self.followAttempted and (continueTracking or Game.call(track.IsSuperTrackingAnything) == false) then
+    local tracking = Game.call(track.IsSuperTrackingAnything)
+    if (manual and type(tracking) == "boolean")
+        or (not manual and not self.followAttempted and (continueTracking or tracking == false)) then
         self:follow()
         if Game.waypointTracked() == true then
-            self.canFollow = false
             return "Suivi natif du repère WoWRoad."
         end
     end
-    if self.followRefused then return "Suivi non activé. Essaie Suivre ou clique sur le repère dans la carte." end
-    return "Repère WoWRoad posé. Clique sur Suivre pour l’activer."
+    if self.followRefused then return "Suivi refusé. Réessaie ou clique sur le repère dans la carte." end
+    return "Repère WoWRoad posé. Clique sur Rétablir le guidage pour le suivre."
 end
 
-function Navigation:placePoint(point, key, wasTracked)
+function Navigation:placePoint(point, key, wasTracked, manual)
     if not Game.setWaypoint(point) then return end
     self.owned.pending, self.owned.pendingID = { uiMapId = point.uiMapId, x = point.x, y = point.y }, key
     self.pendingAge = 0
     local current = self:observe()
-    if samePoint(current, point) then return self:pointStatus(wasTracked) end
+    if samePoint(current, point) then return self:pointStatus(wasTracked, manual) end
     return "Pose demandée. En attente du repère sur la carte."
 end
 
-function Navigation:update(step)
-    self.canFollow = false
+function Navigation:update(step, manual)
     local point = step and Rules.reliablePoint(step)
     self.target = point
     local key = step and step.id
@@ -155,13 +156,19 @@ function Navigation:update(step)
     local questMap = point and step.guidance == "quete" and Game.questLocation(step, point)
     self.mapID = questMap or (point and point.uiMapId)
     if Game.inCombat() then return "Guidage mis à jour après le combat." end
+    if manual and not point then return "Aucun repère exploitable pour cette étape." end
 
     local questID = questMap and step.questId or nil
-    self:releaseQuest(questID)
+    if not manual then self:releaseQuest(questID) end
     local owned = self.owned
     local current, readable = self:observe()
     if not readable then return "Repère natif indisponible." end
+    if manual and questID and self:trackQuest(questID, true) then return "Suivi Blizzard de la quête." end
+    local track = C_SuperTrack or {}
+    local questTracked = current and questID and Game.call(track.GetSuperTrackedQuestID) == questID
+        and Game.call(track.IsSuperTrackingQuest) == true
     if current and not owned.point then
+        if questTracked then return "Suivi Blizzard de la quête." end
         if point then return "Repère personnel conservé. Retire-le pour afficher le repère de route." end
         return
     end
@@ -173,27 +180,28 @@ function Navigation:update(step)
         if not readable then return "Repère natif indisponible." end
         if current and not owned.point then return "Repère personnel conservé." end
         if questID and current and not samePoint(current, point) then
-            return self:placePoint(point, key, wasTracked) or "Déplacement du repère en attente."
+            return self:placePoint(point, key, wasTracked, manual) or "Déplacement du repère en attente."
         end
         if not current and point then self.attempted = nil end
     end
     if not point then return current and "Retrait du dernier repère en attente." or nil end
-    if questID and not current and self:trackQuest(questID) then return "Suivi Blizzard de la quête." end
+    if not manual and questID and not current and self:trackQuest(questID) then return "Suivi Blizzard de la quête." end
     if samePoint(current, point) then
         owned.stepID = key
-        return self:pointStatus(wasTracked)
+        if questTracked then return "Suivi Blizzard de la quête." end
+        return self:pointStatus(wasTracked, manual)
     end
-    if self.suppress then return "Repère retiré." end
-    if not self.attempted then
+    if self.suppress and not manual then return "Repère retiré." end
+    if manual or not self.attempted then
         self.attempted = true
-        local status = self:placePoint(point, key, wasTracked)
+        local status = self:placePoint(point, key, wasTracked, manual)
         if status then return status end
         if current then
             current, readable = self:observe()
             if readable and samePoint(current, owned.point) then
                 current, readable = self:clearPoint(current)
                 if readable and not current then
-                    status = self:placePoint(point, key, wasTracked)
+                    status = self:placePoint(point, key, wasTracked, manual)
                     if status then return status end
                 end
             end

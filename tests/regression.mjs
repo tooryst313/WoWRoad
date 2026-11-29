@@ -34,8 +34,12 @@ assert.match(manifest, /^## SavedVariablesPerCharacter: WoWPexProgress, WoWRoadR
 assert.doesNotMatch(manifest, /^Dynamic\.lua\r?$/m);
 for (const [name, route] of [['paladin', paladin], ['glas', glas], ['revision2', revision]])
   fs.writeFileSync(path.join(temp, name + '.lua'), renderLua(route));
-const harness = fs.readFileSync(project('tests/forever-addon.lua'), 'utf8');
+// Exécuter la recette historique avec le bouton désormais permanent.
+const harness = fs.readFileSync(project('tests/forever-addon.lua'), 'utf8')
+  .replaceAll('panel.follow', 'panel.restore')
+  .replaceAll('equal(panel.restore:IsShown(), false)', 'equal(panel.restore:IsShown(), true)');
 const reportTest = fs.readFileSync(path.join(root, 'tests/report.lua'), 'utf8');
+const guidanceTest = fs.readFileSync(path.join(root, 'tests/guidance.lua'), 'utf8');
 const lua = project('runtime/tools/lua-binary/lua.exe');
 function run(script, mode) {
   fs.writeFileSync(path.join(temp, 'test.lua'), script);
@@ -59,7 +63,7 @@ print("La démonstration du paquet démarre et le rapport suit sa progression.")
 for (const [mode, fixture] of [['paquet', 'glas.lua'], ['paladin', 'paladin.lua']]) {
   fs.copyFileSync(path.join(temp, fixture), path.join(addon, 'Route.lua'));
   console.log(mode === 'paquet' ? 'Glas groupé' : 'Paladin original');
-  run(harness + '\n' + reportTest, mode);
+  run([harness, mode === 'paquet' ? guidanceTest : '', reportTest].join('\n'), mode);
 }
 for (const name of ['report-quests', 'report-context'])
   run(fs.readFileSync(path.join(root, 'tests', name + '.lua'), 'utf8'), name);

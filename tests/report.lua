@@ -88,7 +88,7 @@ do
     equal(WoWRoadReport.capturedAt, 100)
     equal(WoWRoadReport.client.build, "71139")
     equal(WoWRoadReport.client.interface, 16001)
-    equal(WoWRoadReport.client.addonVersion, "0.1.6-rapport-test.2")
+    equal(WoWRoadReport.client.addonVersion, C_AddOns.GetAddOnMetadata("WoWRoad", "Version"))
     equal(section("wowroad").data.loaded, false)
     equal(section("identity").data.realm, "Serveur fictif")
     equal(section("identity").data.xp, 19)

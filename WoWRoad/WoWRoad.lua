@@ -2,6 +2,7 @@ local name, addon = ...
 local Game, Rules = addon.Game, addon.Rules
 local progress, navigation, panel, activeStep, activeGroup, searchArea, character, pendingID, blocked
 local initialized, refreshQueued
+local displayed, refreshGuidance
 local finalChecks = 0
 local maxFinalChecks = 3
 local actions = { prendre = "Prendre", objectif = "Objectif", rendre = "Rendre", aller = "Aller" }
@@ -165,11 +166,8 @@ local function makePanel()
         if navigation then navigation:openMap() end
     end)
     frame.map:SetPoint("BOTTOMRIGHT", -10, 9)
-    frame.follow = button(frame, "Suivre", 64, function()
-        if navigation then navigation:follow() end
-        addon.refresh()
-    end)
-    frame.follow:SetPoint("RIGHT", frame.map, "LEFT", -5, 0)
+    frame.restore = button(frame, "Rétablir le guidage", 150, function() refreshGuidance(true) end)
+    frame.restore:SetPoint("BOTTOMLEFT", 10, 37)
     return frame
 end
 
@@ -222,15 +220,24 @@ local function paint(step, index, reason, guidance, group)
     if panel.title:GetText() ~= title then panel.title:SetText(title) end
     if panel.text:GetText() ~= text then panel.text:SetText(text) end
     if panel.status:GetText() ~= status then panel.status:SetText(status) end
-    panel:SetHeight(87 + panel.text:GetStringHeight() + panel.status:GetStringHeight())
+    panel:SetHeight(115 + panel.text:GetStringHeight() + panel.status:GetStringHeight())
     panel.resume:SetShown(pendingID ~= nil)
     panel.restart:SetShown(pendingID ~= nil)
     panel.recommencer:SetShown(progress ~= nil)
     panel.done:SetShown(canConfirm(step) == true)
     panel.skip:SetShown(step and not group and not blocked and Rules.skippable(step) or false)
     panel.map:SetShown(step and navigation.mapID ~= nil or false)
-    panel.map:SetEnabled(not Game.inCombat())
-    panel.follow:SetShown(step and navigation.canFollow or false)
+    local canUseMap = not Game.inCombat()
+    panel.map:SetEnabled(canUseMap)
+    panel.restore:SetEnabled(step ~= nil and canUseMap)
+end
+
+refreshGuidance = function(manual)
+    if not displayed then return end
+    local view = displayed
+    local guidance = navigation and navigation:update(view.destination, manual)
+    if searchArea then searchArea:update(view.area) end
+    paint(view.step, view.index, view.reason, guidance, view.group)
 end
 
 function addon.refresh()
@@ -246,38 +253,45 @@ function addon.refresh()
     blocked = waiting or (progress and progress.retake ~= nil)
     local destination = group and group.destination or step
     if waiting then destination = nil end
-    local guidance = navigation and navigation:update(destination)
-    if searchArea then
-        local area
-        if group then area = group.area
-        elseif step and not waiting then area = progress.groups.areas[step.searchAreaId] end
-        searchArea:update(area)
-    end
-    paint(step, index, reason, guidance, group)
+    local area
+    if group then area = group.area
+    elseif step and not waiting then area = progress.groups.areas[step.searchAreaId] end
+    displayed = { step = step, index = index, reason = reason, group = group, destination = destination, area = area }
+    refreshGuidance()
 end
 
-local function queueRefresh()
-    if refreshQueued then return end
-    refreshQueued = true
+local function queueRefresh(guidanceOnly)
+    local queued = refreshQueued
+    if not queued or not guidanceOnly then refreshQueued = guidanceOnly and "guidage" or "route" end
+    if queued then return end
     C_Timer.After(0, function()
-        refreshQueued = false
-        addon.refresh()
+        local kind = refreshQueued
+        refreshQueued = nil
+        if kind == "guidage" then refreshGuidance() else addon.refresh() end
     end)
 end
 
 local frame = CreateFrame("Frame")
+local guidanceEvents = {
+    USER_WAYPOINT_UPDATED = true, SUPER_TRACKING_CHANGED = true,
+    QUEST_POI_UPDATE = true, MINIMAP_UPDATE_ZOOM = true,
+}
+for event in pairs(guidanceEvents) do frame:RegisterEvent(event) end
 local routeEvents = {}
 for _, event in ipairs({
     "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "QUEST_ACCEPTED", "QUEST_LOG_UPDATE", "QUEST_REMOVED",
-    "QUEST_TURNED_IN", "QUEST_WATCH_UPDATE", "QUEST_POI_UPDATE", "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED",
-    "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_ENABLED", "USER_WAYPOINT_UPDATED", "SUPER_TRACKING_CHANGED",
-    "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "MINIMAP_UPDATE_ZOOM",
+    "QUEST_TURNED_IN", "QUEST_WATCH_UPDATE", "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED",
+    "PLAYER_REGEN_ENABLED", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS",
 }) do
     frame:RegisterEvent(event)
     routeEvents[event] = true
 end
 report:register(frame)
 frame:SetScript("OnEvent", function(_, event, id, arg2)
+    if guidanceEvents[event] then
+        if initialized then queueRefresh(true) end
+        return
+    end
     if not routeEvents[event] then
         report:onEvent(event, id, arg2)
         return
