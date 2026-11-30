@@ -40,7 +40,7 @@ function Groups:read(entry, journal)
     for i, step in ipairs(entry.steps) do
         local id = step.questId
         local state = journal[id]
-        local line = Rules.matchObjective(step, state.rows)
+        local line = Rules.matchObjective(step, state.rows, state.soleNative)
         if line then lineUses[line] = (lineUses[line] or 0) + 1 end
         rows[i] = {
             step = step,
@@ -58,14 +58,20 @@ function Groups:read(entry, journal)
     end
     if pending == 0 then return end
 
+
     local group = entry.data
     local single = pending == 1 and last or nil
     local point = single and Rules.reliablePoint(single) or group.point
     local areaID = single and single.searchAreaId or group.searchAreaId
+    local candidates = {}
+    for _, row in ipairs(rows) do
+        if not row.done and row.step.guidance == "quete" then candidates[#candidates + 1] = row.step end
+    end
     local destination = {
         id = "@groupe:" .. group.id .. (single and "/" .. single.id or ""),
         guidance = "repere",
         point = point,
+        questCandidates = candidates,
     }
     return { name = group.name, id = group.id, rows = rows, destination = destination, area = self.areas[areaID] }
 end

@@ -4,7 +4,7 @@ WoWRoad est un essai de guide de route perso pour WoW Forever. Il lit une route 
 
 Version expérimentale, à utiliser à vos risques et périls. Le projet est indépendant de Blizzard. Usage personnel gratuit. Toute commercialisation nécessite un accord écrit préalable. Voir [LICENSE](LICENSE).
 
-**Build de référence** — WoW Forever `1.60.1.71139`, interface `16001`. La version 0.1.5 reprend le code Lua validé en jeu sous un manifeste local 0.1.4. Le parcours groupé a également été vérifié hors jeu sous Lua 5.1 avec des API simulées.
+**Build de référence** — WoW Forever `1.60.1.71139`, interface `16001`. La version 0.1.6 lit les routes `wowpex.route/1` et enregistre localement les rapports `wowroad.character-report/1`. Elle est compatible avec WoWPex 0.2.0. Le guidage et les compteurs ont été vérifiés en simulation Lua 5.1. Le guidage en grotte reste à valider en jeu.
 
 ## Installer et utiliser
 

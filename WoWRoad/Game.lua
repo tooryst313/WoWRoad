@@ -67,6 +67,9 @@ function Game.quest(questID)
             fulfilled = counted and fulfilled or nil, required = counted and required or nil,
         }
     end
+    local expected = call(log.GetNumQuestObjectives, questID)
+    if type(expected) == "number" and expected ~= #rows then return state end
+    state.soleNative = expected == 1
     state.objectivesReadable = true
     if #rows > 0 then state.rows = rows end
     return state
@@ -122,30 +125,44 @@ function Game.questLocation(step, point)
         end
     end
     if not pending then return end
-    local matched, hasTerms = Rules.matchObjective(step, quest.rows)
+    local matched, hasTerms = Rules.matchObjective(step, quest.rows, quest.soleNative)
     if hasTerms and matched ~= pending then return end
-    local mapID, x, y = call(log.GetNextWaypoint, step.questId)
-    if type(mapID) ~= "number" or type(x) ~= "number" or type(y) ~= "number" then
-        mapID = point.uiMapId
+
+    local function validPoint(mapID, x, y)
+        if type(mapID) ~= "number" or type(x) ~= "number" or type(y) ~= "number"
+            or mapID < 1 or x ~= x or y ~= y or x < 0 or x > 1 or y < 0 or y > 1
+            or (x == 0 and y == 0) then return end
+        -- A native objective on a different map is relevant when the player is on that map.
+        if mapID ~= point.uiMapId then return mapID == Game.playerMap() and mapID or nil end
+        local a, b = call(CreateVector2D, x, y), call(CreateVector2D, point.x / 100, point.y / 100)
+        local distance = a and b and Game.worldDistance(mapID, a, b)
+        return distance and distance <= 100 and mapID or nil
+    end
+    local nextMap = validPoint(call(log.GetNextWaypoint, step.questId))
+    if nextMap then return nextMap end
+    local current = Game.playerMap()
+    local maps = current and current ~= point.uiMapId and { current, point.uiMapId } or { point.uiMapId }
+    for _, mapID in ipairs(maps) do
         local pois = call(log.GetQuestsOnMap, mapID)
-        if type(pois) ~= "table" then return end
-        for _, poi in ipairs(pois) do
-            if field(poi, "questID") == step.questId and field(poi, "isQuestStart") == false
-                and field(poi, "inProgress") == true then
-                local px, py = field(poi, "x"), field(poi, "y")
-                if type(px) == "number" and type(py) == "number" then
-                    x, y = px, py
-                    break
+        if type(pois) == "table" then
+            for _, poi in ipairs(pois) do
+                if field(poi, "questID") == step.questId and field(poi, "isQuestStart") == false
+                    and field(poi, "inProgress") == true then
+                    local result = validPoint(mapID, field(poi, "x"), field(poi, "y"))
+                    if result then return result end
                 end
             end
         end
     end
-    if type(x) ~= "number" or type(y) ~= "number" or x < 0 or x > 1 or y < 0 or y > 1 or (x == 0 and y == 0) then return end
-    if mapID ~= point.uiMapId then return end
-    local a, b = call(CreateVector2D, x, y), call(CreateVector2D, point.x / 100, point.y / 100)
-    local distance = a and b and Game.worldDistance(mapID, a, b)
-    if not distance or distance > 100 then return end
-    return mapID
+end
+
+function Game.playerMap()
+    local mapID = call((C_Map or {}).GetBestMapForUnit, "player")
+    if type(mapID) == "number" and mapID > 0 then return mapID end
+end
+
+function Game.canSetWaypoint(point)
+    return call((C_Map or {}).CanSetUserWaypointOnMap, point.uiMapId)
 end
 
 function Game.getWaypoint()
@@ -162,7 +179,7 @@ end
 
 function Game.setWaypoint(point)
     local map = C_Map or {}
-    if call(map.CanSetUserWaypointOnMap, point.uiMapId) ~= true then return end
+    if Game.canSetWaypoint(point) ~= true then return end
     local waypoint = call(UiMapPoint and UiMapPoint.CreateFromCoordinates, point.uiMapId, point.x / 100, point.y / 100)
     return waypoint and call(map.SetUserWaypoint, waypoint) == true
 end

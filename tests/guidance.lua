@@ -198,9 +198,9 @@ do
     clickRestore()
     equal(pointCoordinates(), "34.08/65.37")
     equal(visibleSegments(), 7, "contour commun redessiné au clic")
-    shows("• Ailes de chauve-souris · 1/6")
+    shows("Aile de chauve-souris du crépuscule — 1/6")
     event("QUEST_WATCH_UPDATE", 376)
-    shows("• Ailes de chauve-souris · 4/6")
+    shows("Aile de chauve-souris du crépuscule — 4/6")
 
     onlyWings()
     event("QUEST_LOG_UPDATE")
@@ -212,7 +212,7 @@ do
     equal(pointCoordinates(), "33.41/66.75", "destination de l'objectif restant")
     equal(visibleSegments(), 5, "contour des ailes seules redessiné")
     equal(following, true, "repère du groupe de nouveau suivi")
-    shows("• Ailes de chauve-souris · 1/6")
+    shows("Aile de chauve-souris du crépuscule — 1/6")
 
     journal[376].rows[1].finished = true
     eventFrame.OnEvent(eventFrame, "USER_WAYPOINT_UPDATED")

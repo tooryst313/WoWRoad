@@ -1,5 +1,12 @@
 # Historique des versions
 
+## 0.1.6
+
+- Enregistre un rapport local par personnage, avec provenance et état de lecture du journal.
+- Affiche les compteurs natifs et les objectifs terminés dans les groupes. Les compteurs restent liés aux données lues dans le journal.
+- Permet de rétablir le guidage sans changer l’étape. Après un changement de carte, privilégie un repère de quête utilisable et reprend le guidage dès que le client le permet.
+- Conserve les formats existants et la progression par personnage et par route.
+
 ## 0.1.5
 
 - Consolide le guidage validé sur Forever avec la version locale 0.1.4. Les sept modules Lua du paquet reprennent ceux validés en jeu.

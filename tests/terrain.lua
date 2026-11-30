@@ -1,0 +1,84 @@
+
+do
+    local getWaypoint = C_Map.GetUserWaypoint
+    local getObjectiveCount = C_QuestLog.GetNumQuestObjectives
+    C_QuestLog.GetNumQuestObjectives = function(id) return #(q(id).rows or {}) end
+    local function objective(id, key, label, instruction)
+        return { id = "o" .. id, action = "objectif", questId = id, objectiveId = key,
+            questName = "Titre de quête à ne pas répéter", journalText = label, guidance = "quete",
+            instruction = instruction or label, point = { uiMapId = 1411, x = 43, y = 55, quality = "source" } }
+    end
+    local function counter(label, count, total, finished)
+        return { text = label .. " : " .. count .. "/" .. total, numFulfilled = count,
+            numRequired = total, finished = finished == true }
+    end
+    local peons = objective(5441, "Npc:1", "Péon",
+        "Utiliser la Masse du contremaître sur les Péons paresseux, lorsqu’ils dorment.")
+    local single = { schema = "wowpex.route/1", routeId = "terrain-peons", revision = 1, steps = { peons } }
+    boot(single, nil, nil, function()
+        mapID = 1411
+        journal[5441] = { active = true, rows = { counter("Réveiller les péons", 0, 5) } }
+    end)
+    equal(panel.text:GetText(), "Réveiller les péons — 0/5")
+    assert(panel.status:GetText():find("Masse du contremaître", 1, true))
+    journal[5441].rows[1] = counter("Réveiller les péons", 3, 5)
+    event("QUEST_LOG_UPDATE")
+    equal(panel.text:GetText(), "Réveiller les péons — 3/5")
+    journal[5441].rows[1] = counter("Réveiller les péons", 5, 5, true)
+    event("QUEST_LOG_UPDATE")
+    equal(state().finished[peons.id], "termine")
+
+    local steps = {
+        objective(6394, "Item:1", "Pioche de Thazz'ril", "Récupérer la pioche de Thazz'ril"),
+        objective(1516, "Item:1", "Sabot de traqueur corrompu"),
+        objective(794, "Item:1", "Médaillon de la Lame ardente"),
+    }
+    local group = { id = "grotte", name = "Objectifs du secteur", point = steps[1].point,
+        stepIds = { steps[1].id, steps[2].id, steps[3].id } }
+    local cave = { schema = "wowpex.route/1", routeId = "terrain-grotte", revision = 1,
+        steps = steps, objectiveGroups = { group } }
+    boot(cave, nil, nil, function()
+        mapID = 1411
+        journal[6394] = { active = true, rows = { counter("Pioche de Thazz'ril", 0, 1) } }
+        journal[1516] = { active = true, rows = { counter("Sabots de traqueur corrompu", 0, 2) } }
+        journal[794] = { active = true, rows = { counter("Médaillon de la Lame ardente", 0, 1) } }
+    end)
+    equal(panel.text:GetText(), "Pioche de Thazz'ril — 0/1\nSabots de traqueur corrompu — 0/2\nMédaillon de la Lame ardente — 0/1")
+    assert(waypoint)
+    journal[1516].unknown = true
+    event("QUEST_LOG_UPDATE")
+    assert(panel.text:GetText():find("Sabot de traqueur corrompu", 1, true))
+    assert(panel.text:GetText():find("Médaillon de la Lame ardente — 0/1", 1, true))
+    assert(not panel.text:GetText():find("Sabot de traqueur corrompu — ", 1, true))
+    journal[1516].unknown = nil
+    event("QUEST_LOG_UPDATE")
+    mapID, indoors, denied, position, waypoint, following = 1500, true, true, nil, nil, false
+    event("ZONE_CHANGED_INDOORS")
+    panel.restore.OnClick(panel.restore)
+    flush()
+    equal(waypoint, nil)
+    assert(panel.status:GetText():find("Repère indisponible", 1, true))
+
+    -- Le point de quête de l’étage courant reste utilisable lorsque le repère est illisible.
+    C_Map.GetUserWaypoint = function() return secretSentinel end
+    questWaypoint = { 1500, .55, .50 }
+    panel.restore.OnClick(panel.restore)
+    equal(traced, 6394)
+    assert(panel.status:GetText():find("Suivi Blizzard de la quête", 1, true))
+    C_Map.GetUserWaypoint = getWaypoint
+    journal[6394].rows[1] = counter("Pioche de Thazz'ril", 1, 1, true)
+    journal[1516].rows[1] = counter("Sabots de traqueur corrompu", 1, 2)
+    event("QUEST_LOG_UPDATE")
+    equal(panel.text:GetText(), "✓ Pioche de Thazz'ril — 1/1\nSabots de traqueur corrompu — 1/2\nMédaillon de la Lame ardente — 0/1")
+    equal(state().finished[steps[1].id], nil)
+
+    mapID, indoors, denied, questWaypoint, traced = 1411, false, false, nil, nil
+    event("ZONE_CHANGED_NEW_AREA")
+    assert(waypoint and waypoint.uiMapID == 1411 and following == true)
+    journal[1516].rows[1] = counter("Sabots de traqueur corrompu", 2, 2, true)
+    journal[794].rows[1] = counter("Médaillon de la Lame ardente", 1, 1, true)
+    event("QUEST_LOG_UPDATE")
+    for _, step in ipairs(steps) do equal(state().finished[step.id], "termine") end
+    C_QuestLog.GetNumQuestObjectives = getObjectiveCount
+    print("Terrain : compteurs natifs, groupe complet, étage de grotte et reprise du repère.")
+end

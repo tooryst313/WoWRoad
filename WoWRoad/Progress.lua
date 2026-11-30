@@ -161,8 +161,8 @@ local function check(self, step, state)
         return false, state.complete and "Quête prête à rendre." or "En attente du rendu."
     end
     if state.complete then return true end
-    local row = Rules.matchObjective(step, state.rows)
-    if row then return row.finished, row.text end
+    local row = Rules.matchObjective(step, state.rows, state.soleNative)
+    if row then return row.finished, row.text, row end
     if step.questId == 97952 and step.objectiveId == "Npc:1" then
         local rank = self.game.skill(164)
         if rank then return false, "Forge · " .. rank .. "/20 · En attente du journal." end
@@ -178,7 +178,7 @@ function Progress:reopenObjective(turnIn, state, index)
         local step = self.route.steps[i]
         if step.action == "objectif" and step.questId == turnIn.questId
             and self.state.finished[step.id] ~= "ignore" then
-            local row = Rules.matchObjective(step, state.rows)
+            local row = Rules.matchObjective(step, state.rows, state.soleNative)
             if row and row.finished == false then
                 local group = self.groups.byStep[step.id]
                 if group then
@@ -203,14 +203,18 @@ function Progress:update()
         if not step then return end
         local group = self.groups.byStep[step.id]
         if group then
+            local unknown
             for _, member in ipairs(group.steps) do
                 local state = self:questState(member.questId, journal)
                 if state.active ~= true and not state.turnedIn then
-                    return self:missingQuest(member, state)
+                    if state.active == false and state.turnedIn == false then return self:missingQuest(member, state) end
+                    unknown = true
                 end
             end
             local view = self.groups:read(group, journal)
-            if view then return step, group.first, nil, view end
+            if view then
+                return step, group.first, unknown and "En attente de la lecture du journal." or nil, view, unknown
+            end
             for _, member in ipairs(group.steps) do self:finish(member, "termine") end
         else
             local state = step.questId and self:questState(step.questId, journal)
@@ -220,12 +224,12 @@ function Progress:update()
                 end
             end
             if step.action ~= "rendre" or not self:reopenObjective(step, state, index) then
-                local done, reason = check(self, step, state)
+                local done, reason, line = check(self, step, state)
                 if not done then
                     if step.action == "prendre" and (state.active == nil or state.turnedIn == nil) then
                         return step, index, "En attente de l’état de la quête.", nil, true
                     end
-                    return step, index, reason
+                    return step, index, reason, nil, nil, line
                 end
                 self:finish(step, "termine")
             end

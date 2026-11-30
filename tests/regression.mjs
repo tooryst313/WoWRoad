@@ -37,9 +37,23 @@ for (const [name, route] of [['paladin', paladin], ['glas', glas], ['revision2',
 // Exécuter la recette historique avec le bouton désormais permanent.
 const harness = fs.readFileSync(project('tests/forever-addon.lua'), 'utf8')
   .replaceAll('panel.follow', 'panel.restore')
-  .replaceAll('equal(panel.restore:IsShown(), false)', 'equal(panel.restore:IsShown(), true)');
+  .replaceAll('equal(panel.restore:IsShown(), false)', 'equal(panel.restore:IsShown(), true)')
+  .replace('panel.text:GetText():find("Objectif", 1, true)', 'panel.text:GetText():find("Lire le parchemin consacré", 1, true)')
+  .replaceAll(/shows\("([•✓]) (.*?) · (.*?)"\)/gu, (_, mark, label, count) => {
+    const nativeLabels = {
+      'Squelettes Cliquethorax': 'Squelettes Cliquethorax tués',
+      'Pattes de charognard': 'Patte de charognard',
+      'Ailes de chauve-souris': 'Aile de chauve-souris du crépuscule',
+    };
+    if (count === 'Ligne du journal indisponible') return 'shows("' + label + '")';
+    return 'shows("' + (mark === '✓' ? '✓ ' : '') + (nativeLabels[label] ?? label) + ' — ' + count + '")';
+  })
+  .replaceAll('shows("✓ Ailes de chauve-souris")', 'shows("✓ Aile de chauve-souris du crépuscule")')
+  .replaceAll('shows("Les champs du Glas")', 'shows("Squelettes Cliquethorax tués")');
+
 const reportTest = fs.readFileSync(path.join(root, 'tests/report.lua'), 'utf8');
 const guidanceTest = fs.readFileSync(path.join(root, 'tests/guidance.lua'), 'utf8');
+const terrainTest = fs.readFileSync(path.join(root, 'tests/terrain.lua'), 'utf8');
 const lua = project('runtime/tools/lua-binary/lua.exe');
 function run(script, mode) {
   fs.writeFileSync(path.join(temp, 'test.lua'), script);
@@ -60,6 +74,7 @@ equal(state().active, nil)
 equal(WoWRoadReport.sections.wowroad.data.finished.decouverte, "termine")
 print("La démonstration du paquet démarre et le rapport suit sa progression.")
 `, 'demo');
+run(prelude + 'local reference = WoWPexRoute\n' + helpers + terrainTest, 'terrain');
 for (const [mode, fixture] of [['paquet', 'glas.lua'], ['paladin', 'paladin.lua']]) {
   fs.copyFileSync(path.join(temp, fixture), path.join(addon, 'Route.lua'));
   console.log(mode === 'paquet' ? 'Glas groupé' : 'Paladin original');

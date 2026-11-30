@@ -172,28 +172,21 @@ local function makePanel()
 end
 
 local function groupText(group)
-    local text = { group.name }
+    local text = {}
     for _, row in ipairs(group.rows) do
-        local count
-        if row.line and row.line.required then
-            count = ("%d/%d"):format(row.line.fulfilled, row.line.required)
-        elseif row.done then
-            count = "Terminé"
-        else
-            count = row.line and "En cours" or "Ligne du journal indisponible"
-        end
-        text[#text + 1] = (row.done and "✓ " or "• ") .. row.step.instruction .. " · " .. count
+        text[#text + 1] = Rules.objectiveText(row.step, row.line, row.done)
     end
     return table.concat(text, "\n")
 end
 
-local function paint(step, index, reason, guidance, group)
+local function paint(step, index, reason, guidance, group, line)
     if not panel then panel = makePanel() end
     local title, text, status
     if step then
         title = ("WoWRoad · %d/%d"):format(index, #progress.route.steps)
-        text = group and groupText(group)
-            or actions[step.action] .. (step.questName and " · " .. step.questName or "") .. "\n" .. step.instruction
+        if group then text = groupText(group)
+        elseif step.action == "objectif" then text = Rules.objectiveText(step, line)
+        else text = actions[step.action] .. (step.questName and " · " .. step.questName or "") .. "\n" .. step.instruction end
         local point = navigation.target
         local info = {}
         if point then
@@ -203,7 +196,16 @@ local function paint(step, index, reason, guidance, group)
             if type(mapID) == "number" and mapID > 0 then info[#info + 1] = Game.mapName(mapID) end
             if not blocked then info[#info + 1] = "Destination à préciser · " .. step.id end
         end
-        if reason then info[#info + 1] = reason end
+        if reason and not line then info[#info + 1] = reason end
+        if group then
+            for _, row in ipairs(group.rows) do
+                local note = not row.done and Rules.objectiveNote(row.step)
+                if note then info[#info + 1] = note end
+            end
+        elseif step.action == "objectif" then
+            local note = Rules.objectiveNote(step)
+            if note then info[#info + 1] = note end
+        end
         if guidance then info[#info + 1] = guidance end
         status = table.concat(info, "\n")
     else
@@ -237,7 +239,7 @@ refreshGuidance = function(manual)
     local view = displayed
     local guidance = navigation and navigation:update(view.destination, manual)
     if searchArea then searchArea:update(view.area) end
-    paint(view.step, view.index, view.reason, guidance, view.group)
+    paint(view.step, view.index, view.reason, guidance, view.group, view.line)
 end
 
 function addon.refresh()
@@ -245,8 +247,8 @@ function addon.refresh()
         findCharacter()
         if character and panel then placePanel(panel) end
     end
-    local step, index, reason, group, waiting
-    if progress then step, index, reason, group, waiting = progress:update() end
+    local step, index, reason, group, waiting, line
+    if progress then step, index, reason, group, waiting, line = progress:update() end
     if (step and step.id) ~= (activeStep and activeStep.id) then report:markProgress() end
     activeStep, activeGroup = step, group
     if step then finalChecks = 0 end
@@ -254,9 +256,11 @@ function addon.refresh()
     local destination = group and group.destination or step
     if waiting then destination = nil end
     local area
-    if group then area = group.area
-    elseif step and not waiting then area = progress.groups.areas[step.searchAreaId] end
-    displayed = { step = step, index = index, reason = reason, group = group, destination = destination, area = area }
+    if not waiting then
+        if group then area = group.area
+        elseif step then area = progress.groups.areas[step.searchAreaId] end
+    end
+    displayed = { step = step, index = index, reason = reason, group = group, destination = destination, area = area, line = line }
     refreshGuidance()
 end
 
@@ -319,6 +323,9 @@ frame:SetScript("OnEvent", function(_, event, id, arg2)
     elseif character and event == "QUEST_TURNED_IN" and (not issecretvalue or not issecretvalue(id))
         and type(id) == "number" then
         character.questsTurnedIn[id] = true
+    end
+    if navigation and (event == "ZONE_CHANGED" or event == "ZONE_CHANGED_NEW_AREA" or event == "ZONE_CHANGED_INDOORS") then
+        navigation:locationChanged()
     end
     if initialized then queueRefresh() end
     report:onEvent(event, id, arg2)

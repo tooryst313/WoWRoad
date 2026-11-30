@@ -30,15 +30,15 @@ local function normalize(value)
         :gsub("%s+", " ") .. " "
 end
 
-function Rules.matchObjective(step, rows)
+
+function Rules.matchObjective(step, rows, soleNative)
     local mapping = journal[step.questId]
     local terms = step.journalText and { step.journalText } or mapping and mapping[step.objectiveId]
-    if not terms then return end
-    if not rows then return nil, true end
+    if not rows then return nil, terms ~= nil end
     local matched
     for _, row in ipairs(rows) do
         local title = normalize(row.text)
-        for _, term in ipairs(terms) do
+        for _, term in ipairs(terms or {}) do
             local forge = step.questId == 97952 and not step.journalText
             if title:find(normalize(term), 1, true) and (not forge or title:find(" 20 ", 1, true)) then
                 if matched then return nil, true end
@@ -47,7 +47,30 @@ function Rules.matchObjective(step, rows)
             end
         end
     end
-    return matched, true
+    local firstKey = mapping and next(mapping)
+    if not matched and soleNative and #rows == 1 and not (firstKey and next(mapping, firstKey)) then
+        matched = rows[1]
+    end
+    return matched, terms ~= nil
+end
+
+function Rules.objectiveText(step, line, done)
+    local label = line and line.text or step.instruction:match("^[^\n]+") or ""
+    label = label:gsub("\194\160", " "):gsub("\226\128\175", " ")
+        :gsub("%s*%(%s*%d+%s*/%s*%d+%s*%)%s*$", "")
+        :gsub("%s*:?%s*%d+%s*/%s*%d+%s*$", ""):gsub("%s*[:%.]+%s*$", "")
+    if not line then
+        label = label:gsub("%. Commencer en chemin.*", ""):gsub("%. En chemin, si à portée.*", "")
+        local item = label:match("^[Uu]tilise[rz] .- sur (.-),")
+        if item then label = "Interagir avec " .. item end
+    end
+    local count = line and type(line.required) == "number" and type(line.fulfilled) == "number"
+        and (" — %d/%d"):format(line.fulfilled, line.required) or ""
+    return (done and "✓ " or "") .. label .. count
+end
+
+function Rules.objectiveNote(step)
+    return step.instruction:match("^([Uu]tilise[rz] [^%.]+)")
 end
 
 function Rules.reliablePoint(step)

@@ -19,6 +19,8 @@ end
 function Navigation:observe()
     local owned = self.owned
     local current, readable = Game.getWaypoint()
+    local wasUnreadable = self.unreadable
+    self.unreadable = not readable
     if not readable then return nil, false end
     if samePoint(current, owned.pending) then
         owned.point, owned.stepID = current, owned.pendingID
@@ -30,7 +32,8 @@ function Navigation:observe()
         owned.pending, owned.pendingID = nil, nil
     end
     if owned.point and not samePoint(current, owned.point) then
-        if not current and self.observed and self.active == owned.stepID and not self.clearing and not owned.pending then
+        if not current and self.observed and self.active == owned.stepID and not self.clearing and not owned.pending
+            and not self.relocationChecks and not wasUnreadable and Game.canSetWaypoint(owned.point) == true then
             self.suppress = true
         end
         owned.point, owned.stepID = nil, nil
@@ -47,6 +50,16 @@ function Navigation:retry()
     self.attempted = nil
     self.releaseAttempted = nil
     if self.owned.pending then self.pendingAge = (self.pendingAge or 0) + 1 end
+    if self.relocationChecks then
+        self.relocationChecks = self.relocationChecks > 1 and self.relocationChecks - 1 or nil
+    end
+end
+
+function Navigation:locationChanged()
+    self.relocationChecks = 3
+    self.attempted, self.releaseAttempted = nil, nil
+    self.questAttempted, self.followAttempted, self.followRefused = nil, nil, nil
+    if self.owned.pending then self.pendingAge = 3 end
 end
 
 function Navigation:releaseQuest(questID)
@@ -84,7 +97,7 @@ function Navigation:trackQuest(id, manual)
     local native = call(track.GetSuperTrackedQuestID)
     if owned.tracked == id and native ~= id then
         owned.tracked = nil
-        self.suppressTrack = true
+        if not self.relocationChecks and type(native) == "number" then self.suppressTrack = true end
     end
     if native == id and call(track.IsSuperTrackingQuest) == true then return true end
     local tracking = call(track.IsSuperTrackingAnything)
@@ -123,8 +136,7 @@ function Navigation:pointStatus(continueTracking, manual)
     if Game.waypointTracked() == true then return "Suivi natif du repère WoWRoad." end
     local track = C_SuperTrack or {}
     local tracking = Game.call(track.IsSuperTrackingAnything)
-    if (manual and type(tracking) == "boolean")
-        or (not manual and not self.followAttempted and (continueTracking or tracking == false)) then
+    if manual or (not self.followAttempted and (continueTracking or tracking == false)) then
         self:follow()
         if Game.waypointTracked() == true then
             return "Suivi natif du repère WoWRoad."
@@ -146,6 +158,9 @@ end
 function Navigation:update(step, manual)
     local point = step and Rules.reliablePoint(step)
     self.target = point
+    local playerMap = Game.playerMap()
+    if playerMap and self.playerMap and playerMap ~= self.playerMap then self:locationChanged() end
+    self.playerMap = playerMap or self.playerMap
     local key = step and step.id
     if key ~= self.active then
         self.active, self.attempted, self.suppress = key, nil, nil
@@ -153,17 +168,42 @@ function Navigation:update(step, manual)
         self.suppressWatch, self.suppressTrack = nil, nil
         self.questAttempted, self.followAttempted, self.followRefused = nil, nil, nil
     end
+
     local questMap = point and step.guidance == "quete" and Game.questLocation(step, point)
+    local questID = questMap and step.questId or nil
+    if not questID then
+        for _, candidate in ipairs(step and step.questCandidates or {}) do
+            local mapID = Game.questLocation(candidate, Rules.reliablePoint(candidate))
+            if mapID then
+                questMap, questID = mapID, candidate.questId
+                break
+            end
+        end
+    end
     self.mapID = questMap or (point and point.uiMapId)
+    if questID ~= self.nativeQuest then
+        self.nativeQuest = questID
+        self.questAttempted = nil
+    end
     if Game.inCombat() then return "Guidage mis à jour après le combat." end
     if manual and not point then return "Aucun repère exploitable pour cette étape." end
 
-    local questID = questMap and step.questId or nil
-    if not manual then self:releaseQuest(questID) end
     local owned = self.owned
+    local previousNative = owned.tracked
+    local keepNative = step and step.action == "objectif" and step.questId == previousNative
+    for _, candidate in ipairs(step and step.questCandidates or {}) do
+        if candidate.questId == previousNative then
+            keepNative = true
+            break
+        end
+    end
+    if not manual then self:releaseQuest(questID or (keepNative and previousNative or nil)) end
     local current, readable = self:observe()
-    if not readable then return "Repère natif indisponible." end
     if manual and questID and self:trackQuest(questID, true) then return "Suivi Blizzard de la quête." end
+    if not readable then
+        if not manual and questID and self:trackQuest(questID) then return "Suivi Blizzard de la quête." end
+        return "Repère natif temporairement indisponible."
+    end
     local track = C_SuperTrack or {}
     local questTracked = current and questID and Game.call(track.GetSuperTrackedQuestID) == questID
         and Game.call(track.IsSuperTrackingQuest) == true
@@ -172,7 +212,9 @@ function Navigation:update(step, manual)
         if point then return "Repère personnel conservé. Retire-le pour afficher le repère de route." end
         return
     end
-    if owned.pending and (self.pendingAge or 0) < 3 then return "En attente du repère sur la carte." end
+    if owned.pending and not questID and (self.pendingAge or 0) < 3 then
+        return "En attente du repère sur la carte."
+    end
     local wasTracked = current and Game.waypointTracked() == true
     if current and (not point or (questID and not samePoint(current, point))) and not self.attempted then
         self.attempted = true
@@ -229,6 +271,10 @@ function Navigation:diagnostic()
     local current, readable = Game.getWaypoint()
     local ownership = samePoint(current, self.owned.point) and "WoWRoad"
         or current and "non attribué" or "—"
-    return ("destination %s · repère lu %s · propriétaire %s"):format(
-        coordinates(self.target), readable and coordinates(current) or "illisible", ownership)
+    local playerMap = Game.playerMap()
+    local interior = Game.call(IsIndoors)
+    local placement = self.target and Game.canSetWaypoint(self.target)
+    return ("destination %s · repère lu %s · propriétaire %s · carte joueur %s · intérieur %s · pose %s · quête native %s"):format(
+        coordinates(self.target), readable and coordinates(current) or "illisible", ownership,
+        tostring(playerMap or "—"), tostring(interior), tostring(placement), tostring(self.nativeQuest or "—"))
 end
