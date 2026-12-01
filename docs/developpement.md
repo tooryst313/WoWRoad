@@ -13,7 +13,7 @@ Le dossier `WoWRoad/` de ce dépôt est la source de référence du code. `main`
 Depuis la racine du dépôt, archivez le tag publié. Le dossier `WoWRoad/` contient les fichiers installables, y compris le `Route.lua` de démonstration. Les tests et les rapports restent hors de ce paquet.
 
 ```powershell
-$version = '0.1.7'
+$version = '0.1.8'
 $archive = "WoWRoad-$version.zip"
 git -c core.autocrlf=false archive --format=zip -0 --output=$archive "v$version" -- WoWRoad
 Get-FileHash $archive -Algorithm SHA256

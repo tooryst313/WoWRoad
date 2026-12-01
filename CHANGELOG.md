@@ -1,5 +1,9 @@
 # Historique des versions
 
+## 0.1.8
+
+- Associe un libellé divergent à sa ligne native lorsque les autres objectifs de la quête et le type de la ligne lèvent l’ambiguïté. Les groupes peuvent avancer dès que leurs lignes sont terminées, y compris si un autre objectif de la quête est prévu à une étape ultérieure.
+
 ## 0.1.7
 
 - Utilise le suivi Blizzard pour les objectifs actifs dont la route ne connaît pas les coordonnées.

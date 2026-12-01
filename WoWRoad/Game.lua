@@ -63,12 +63,13 @@ function Game.quest(questID)
         local counted = type(fulfilled) == "number" and type(required) == "number"
             and fulfilled >= 0 and fulfilled < math.huge and required > 0 and required < math.huge
         rows[#rows + 1] = {
-            text = text, finished = finished,
+            text = text, type = field(row, "type"), finished = finished,
             fulfilled = counted and fulfilled or nil, required = counted and required or nil,
         }
     end
     local expected = call(log.GetNumQuestObjectives, questID)
     if type(expected) == "number" and expected ~= #rows then return state end
+    state.objectiveCount = expected
     state.soleNative = expected == 1
     state.objectivesReadable = true
     if #rows > 0 then state.rows = rows end

@@ -23,13 +23,18 @@ end
 function Progress.new(route, saved, game)
     if not validRoute(route) then return end
     local positions = {}
-    local quests, priorTake, lastTake = {}, {}, {}
+    local quests, priorTake, lastTake, objectives = {}, {}, {}, {}
     for index, step in ipairs(route.steps) do
         positions[step.id] = index
         if step.questId then
             quests[step.questId] = true
             if step.action == "prendre" then lastTake[step.questId] = step
             else priorTake[step.id] = lastTake[step.questId] end
+            if step.action == "objectif" then
+                local list = objectives[step.questId] or {}
+                list[#list + 1] = step
+                objectives[step.questId] = list
+            end
         end
     end
     local groups = addon.Groups.new(route, positions)
@@ -45,7 +50,7 @@ function Progress.new(route, saved, game)
     state.revision = route.revision
     local self = setmetatable({
         route = route, state = state, game = game, signals = {},
-        positions = positions, quests = quests, priorTake = priorTake, groups = groups,
+        positions = positions, quests = quests, priorTake = priorTake, groups = groups, objectives = objectives,
         history = saved.questsTurnedIn, firstOpen = 1,
     }, Progress)
     self:active()
@@ -112,6 +117,7 @@ function Progress:questState(id, journal)
         end
         if state.active == false and state.turnedIn == nil and self.history[id] then state.turnedIn = true end
         if state.turnedIn then self.history[id] = true end
+        state.remainingStep, state.remainingLine = Rules.remainingObjective(self.objectives[id], state)
         journal[id] = state
     end
     return journal[id]
@@ -161,7 +167,7 @@ local function check(self, step, state)
         return false, state.complete and "Quête prête à rendre." or "En attente du rendu."
     end
     if state.complete then return true end
-    local row = Rules.matchObjective(step, state.rows, state.soleNative)
+    local row = Rules.objectiveLine(step, state)
     if row then return row.finished, row.text, row end
     if step.questId == 97952 and step.objectiveId == "Npc:1" then
         local rank = self.game.skill(164)
@@ -178,7 +184,7 @@ function Progress:reopenObjective(turnIn, state, index)
         local step = self.route.steps[i]
         if step.action == "objectif" and step.questId == turnIn.questId
             and self.state.finished[step.id] ~= "ignore" then
-            local row = Rules.matchObjective(step, state.rows, state.soleNative)
+            local row = Rules.objectiveLine(step, state)
             if row and row.finished == false then
                 local group = self.groups.byStep[step.id]
                 if group then

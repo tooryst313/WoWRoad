@@ -111,6 +111,50 @@ do
     journal[91002] = { turnedIn = true }
     event("QUEST_TURNED_IN", 91002)
     equal(state().finished[nextMap.id], "termine")
+
+    local creature = objective(91003, "Npc:1", "Sentinelle maudite")
+    local item = objective(91003, "Item:1", "Insigne")
+    item.id = "insigne"
+    local later = objective(91003, "Npc:2", "Gardien")
+    later.id = "gardien"
+    local shared = objective(91004, "Item:1", "Relique")
+    later.point = { uiMapId = 1411, x = 56, y = 55, quality = "source" }
+    local split = { schema = "wowpex.route/1", routeId = "terrain-lignes-natives", revision = 1,
+        steps = { creature, shared, item, later },
+        objectiveGroups = { { id = "partie-de-quete", name = "Objectifs du secteur", point = creature.point,
+            stepIds = { creature.id, shared.id, item.id } } } }
+    local function nativeRow(kind, text, count, total, finished)
+        local entry = counter(text, count, total, finished)
+        entry.type = kind
+        return entry
+    end
+    boot(split, nil, nil, function()
+        mapID = 1411
+        journal[91003] = { active = true, rows = {
+            nativeRow("monster", "Protecteur", 5, 8, false),
+            nativeRow("item", "Insigne", 1, 1, true),
+            nativeRow("monster", "Sentinelle maudit", 2, 8, false),
+        } }
+        journal[91004] = { active = true, complete = true, rows = { counter("Relique", 1, 1, true) } }
+    end)
+    active(creature.id)
+    journal[91003].rows[3] = nativeRow("monster", "Sentinelle maudit", 8, 8, true)
+    event("QUEST_LOG_UPDATE")
+    active(creature.id) -- Two unmatched monster rows give no reliable correspondence.
+    journal[91003].rows[1] = nativeRow("monster", "Gardien", 5, 8, false)
+    journal[91003].rows[3] = nativeRow("monster", "Sentinelle maudit", 2, 8, false)
+    event("QUEST_LOG_UPDATE")
+    active(creature.id)
+    assert(panel.text:GetText():find("Sentinelle maudit — 2/8", 1, true))
+    journal[91003].rows[3] = nativeRow("monster", "Sentinelle maudit", 8, 8, false)
+    event("QUEST_LOG_UPDATE")
+    active(creature.id) -- The native completion flag still controls progression.
+    journal[91003].rows[3] = nativeRow("monster", "Sentinelle maudit", 8, 8, true)
+    event("QUEST_LOG_UPDATE")
+    active(later.id)
+    for _, step in ipairs({ creature, shared, item }) do equal(state().finished[step.id], "termine") end
+    equal(state().finished[later.id], nil)
+
     C_QuestLog.GetNumQuestObjectives = getObjectiveCount
-    print("Terrain : compteurs groupés, étape sans coordonnées et changement de carte.")
+    print("Terrain : compteurs groupés, libellé divergent, étape sans coordonnées et changement de carte.")
 end

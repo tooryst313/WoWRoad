@@ -40,7 +40,7 @@ function Groups:read(entry, journal)
     for i, step in ipairs(entry.steps) do
         local id = step.questId
         local state = journal[id]
-        local line = Rules.matchObjective(step, state.rows, state.soleNative)
+        local line = Rules.objectiveLine(step, state)
         if line then lineUses[line] = (lineUses[line] or 0) + 1 end
         rows[i] = {
             step = step,

@@ -62,6 +62,37 @@ function Rules.matchObjective(step, rows, soleNative)
     return matched, terms ~= nil
 end
 
+local nativeTypes = { Npc = "monster", Item = "item" }
+
+function Rules.remainingObjective(steps, state)
+    if not steps or #steps < 2 or not state.rows
+        or state.objectiveCount ~= #steps or #state.rows ~= #steps then return end
+    -- Catalogue keys are numbered by kind, while native rows use one index for the quest.
+    -- A different label can only be resolved by elimination across the whole quest.
+    local used, missing = {}, nil
+    for _, step in ipairs(steps) do
+        local line = Rules.matchObjective(step, state.rows)
+        if line then
+            if used[line] then return end
+            used[line] = true
+        else
+            if missing then return end
+            missing = step
+        end
+    end
+    if not missing then return end
+    local kind = type(missing.objectiveId) == "string" and nativeTypes[missing.objectiveId:match("^(%a+):%d+$")]
+    if not kind then return end
+    for _, line in ipairs(state.rows) do
+        if not used[line] and line.type == kind then return missing, line end
+    end
+end
+
+function Rules.objectiveLine(step, state)
+    if state.remainingStep == step then return state.remainingLine end
+    return Rules.matchObjective(step, state.rows, state.soleNative)
+end
+
 function Rules.objectiveText(step, line, done)
     local label = line and line.text or step.instruction:match("^[^\n]+") or ""
     label = label:gsub("\194\160", " "):gsub("\226\128\175", " ")
