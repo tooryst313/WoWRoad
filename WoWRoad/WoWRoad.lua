@@ -3,6 +3,7 @@ local Game, Rules = addon.Game, addon.Rules
 local progress, navigation, panel, activeStep, activeGroup, searchArea, character, pendingID, blocked
 local initialized, refreshQueued
 local displayed, refreshGuidance
+local routes
 local finalChecks = 0
 local maxFinalChecks = 3
 local actions = { prendre = "Prendre", objectif = "Objectif", rendre = "Rendre", aller = "Aller" }
@@ -19,6 +20,28 @@ local report = addon.Report.new(name, function()
     }
 end)
 
+local function availableRoutes()
+    local routes = {}
+    local legacy = type(WoWPexRoute) == "table" and WoWPexRoute
+    for _, route in pairs(addon.routes or {}) do
+        if not legacy or route.routeId ~= legacy.routeId then routes[#routes + 1] = route end
+    end
+    if legacy then routes[#routes + 1] = legacy end
+    table.sort(routes, function(a, b)
+        local left, right = a.name or a.routeId, b.name or b.routeId
+        return left == right and a.routeId < b.routeId or left < right
+    end)
+    return routes
+end
+
+local function selectRoute(route)
+    progress = addon.Progress.new(route, character, Game)
+    if progress then character.selectedRoute = route.routeId end
+    activeStep, activeGroup, displayed, blocked = nil, nil, nil, nil
+    finalChecks = 0
+    navigation = addon.Navigation.new(character)
+end
+
 local function bindCharacter(id, legacy)
     if type(WoWRoadCharacters[id]) ~= "table" then
         local old = type(WoWPexProgress) == "table" and WoWPexProgress or {}
@@ -29,8 +52,13 @@ local function bindCharacter(id, legacy)
     pendingID = nil
     character.questsTurnedIn = type(character.questsTurnedIn) == "table" and character.questsTurnedIn or {}
     Game.readCompletedQuests(character.questsTurnedIn)
-    progress = addon.Progress.new(WoWPexRoute, character, Game)
-    navigation = addon.Navigation.new(character)
+    routes = availableRoutes()
+    local selected, savedRoute
+    for _, route in ipairs(routes) do
+        if route.routeId == character.selectedRoute then selected = route end
+        if character.routes and character.routes[route.routeId] then savedRoute = savedRoute or route end
+    end
+    selectRoute(selected or WoWPexRoute or savedRoute or routes[1])
 end
 
 local function findCharacter()
@@ -123,6 +151,20 @@ local function makePanel()
     frame.close:SetPoint("TOPRIGHT", -7, -6)
     frame.recommencer = button(frame, "Recommencer", 105, restartRoute)
     frame.recommencer:SetPoint("RIGHT", frame.close, "LEFT", -5, 0)
+    frame.routes = button(frame, "Routes", 65, function(control)
+        MenuUtil.CreateContextMenu(control, function(_, menu)
+            for _, route in ipairs(routes) do
+                menu:CreateRadio(route.name or route.routeId,
+                    function(candidate) return progress and progress.route == candidate end,
+                    function(candidate)
+                        if progress and progress.route == candidate then return end
+                        selectRoute(candidate)
+                        addon.refresh()
+                        report:markProgress()
+                    end, route)
+            end
+        end)
+    end)
 
     frame.text = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     frame.text:SetPoint("TOPLEFT", 12, -37)
@@ -168,6 +210,7 @@ local function makePanel()
     frame.map:SetPoint("BOTTOMRIGHT", -10, 9)
     frame.restore = button(frame, "Rétablir le guidage", 150, function() refreshGuidance(true) end)
     frame.restore:SetPoint("BOTTOMLEFT", 10, 37)
+    frame.routes:SetPoint("LEFT", frame.restore, "RIGHT", 6, 0)
     return frame
 end
 
@@ -215,7 +258,7 @@ local function paint(step, index, reason, guidance, group, line)
         elseif not character then
             text = "En attente de l’identifiant du personnage."
         else
-            text = progress and "Route terminée." or "Aucune route valide. Vérifie le fichier Route.lua."
+            text = progress and "Route terminée." or "Aucune route valide. Vérifie l’index Routes.xml."
         end
         status = guidance or ""
     end
@@ -226,6 +269,7 @@ local function paint(step, index, reason, guidance, group, line)
     panel.resume:SetShown(pendingID ~= nil)
     panel.restart:SetShown(pendingID ~= nil)
     panel.recommencer:SetShown(progress ~= nil)
+    panel.routes:SetShown(character ~= nil and MenuUtil ~= nil and #routes > 1)
     panel.done:SetShown(canConfirm(step) == true)
     panel.skip:SetShown(step and not group and not blocked and Rules.skippable(step) or false)
     panel.map:SetShown(step and navigation.mapID ~= nil or false)

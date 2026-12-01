@@ -9,4 +9,4 @@ Les groupes affichent ensemble les compteurs du journal Blizzard. Lorsque le der
 - `/wowroad zone` indique l’état du contour.
 - **Recommencer** ou `/wowroad repartir confirmer` réinitialise la progression de la route actuelle pour le personnage connecté. Le journal permet de retrouver les quêtes déjà rendues.
 
-Sauvegardez votre `Route.lua` avant une mise à jour. Gardez le même identifiant de route et des identifiants d’étape stables pour reprendre après une révision. Le schéma actuellement lu est `wowpex.route/1`.
+Le menu **Routes** permet de choisir une autre route chargée par le jeu. Le choix et l’avancement sont enregistrés pour le personnage. Si la révision change, WoWRoad repart du début de cette route et valide à nouveau les étapes avec le journal. Préservez le dossier `Routes/` et l’index `Routes.xml` lors des mises à jour. Pour migrer une installation antérieure, sauvegardez son `Route.lua` personnel et republiez, WoW fermé, le même JSON avec le même identifiant et la même révision. Le schéma actuellement lu est `wowpex.route/1`.

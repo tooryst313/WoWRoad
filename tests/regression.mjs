@@ -63,7 +63,7 @@ function run(script, mode) {
 }
 const prelude = harness.slice(0, harness.indexOf('local packagedGlas'));
 const helpers = harness.slice(harness.indexOf('local function characterState()'), harness.indexOf('local first, second'));
-run(prelude + 'local reference = WoWPexRoute\n' + helpers + `
+run(prelude + 'local reference = addon.routes["wowroad-demo"]\n' + helpers + `
 equal(reference.routeId, "wowroad-demo")
 boot(reference)
 active("decouverte")
@@ -74,9 +74,9 @@ equal(state().active, nil)
 equal(WoWRoadReport.sections.wowroad.data.finished.decouverte, "termine")
 print("La démonstration du paquet démarre et le rapport suit sa progression.")
 `, 'demo');
-run(prelude + 'local reference = WoWPexRoute\n' + helpers + terrainTest, 'terrain');
+run(prelude + 'local reference = addon.routes["wowroad-demo"]\n' + helpers + terrainTest, 'terrain');
 for (const [mode, fixture] of [['paquet', 'glas.lua'], ['paladin', 'paladin.lua']]) {
-  fs.copyFileSync(path.join(temp, fixture), path.join(addon, 'Route.lua'));
+  fs.copyFileSync(path.join(temp, fixture), path.join(addon, 'Routes', 'demo.lua'));
   console.log(mode === 'paquet' ? 'Glas groupé' : 'Paladin original');
   run([harness, mode === 'paquet' ? guidanceTest : '', reportTest].join('\n'), mode);
 }

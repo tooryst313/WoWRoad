@@ -1,5 +1,10 @@
 # Historique des versions
 
+## 0.2.0
+
+- Charge les routes de l’index `Routes.xml` et permet de les sélectionner depuis le panneau.
+- Retient la dernière route par personnage. Une nouvelle révision reprend du début et relit le journal, tandis que les autres progressions restent disponibles.
+
 ## 0.1.8
 
 - Associe un libellé divergent à sa ligne native lorsque les autres objectifs de la quête et le type de la ligne lèvent l’ambiguïté. Les groupes peuvent avancer dès que leurs lignes sont terminées, y compris si un autre objectif de la quête est prévu à une étape ultérieure.

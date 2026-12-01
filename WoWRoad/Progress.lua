@@ -42,7 +42,7 @@ function Progress.new(route, saved, game)
     saved.routes = type(saved.routes) == "table" and saved.routes or {}
     saved.questsTurnedIn = type(saved.questsTurnedIn) == "table" and saved.questsTurnedIn or {}
     local state = saved.routes[route.routeId]
-    if type(state) ~= "table" then
+    if type(state) ~= "table" or (state.revision ~= nil and state.revision ~= route.revision) then
         state = {}
         saved.routes[route.routeId] = state
     end

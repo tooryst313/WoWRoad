@@ -1,5 +1,5 @@
 -- Itinéraire de démonstration créé pour WoWRoad.
-WoWPexRoute = {
+WoWRoadRegisterRoute({
     schema = "wowpex.route/1",
     routeId = "wowroad-demo",
     revision = 1,
@@ -13,4 +13,4 @@ WoWPexRoute = {
             instruction = "Ouvrez la carte du monde, puis cliquez sur Terminé.",
         },
     },
-}
+})

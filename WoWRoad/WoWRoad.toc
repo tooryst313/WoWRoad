@@ -1,11 +1,12 @@
 ## Interface: 16001
 ## Title: WoWRoad
 ## Notes: Essai de guide de route perso.
-## Version: 0.1.8
+## Version: 0.2.0
 ## SavedVariables: WoWRoadCharacters
 ## SavedVariablesPerCharacter: WoWPexProgress, WoWRoadReport
 
-Route.lua
+RouteRegistry.lua
+Routes.xml
 RouteRules.lua
 Game.lua
 Groups.lua
