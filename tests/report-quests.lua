@@ -17,10 +17,11 @@ local header = { isHeader = true, isCollapsed = false }
 local quest = { isHeader = false, questID = 21, title = "Éclaireurs" }
 local objective = { text = "Éclaireurs", type = "monster", finished = false, numFulfilled = 0, numRequired = 3 }
 local entries, total, objectives, expected = { header, quest }, 1, { objective }, 1
-local completed, scans = {}, 0
+local completed, scans, capacity = {}, 0, 40
 local isOnQuest, flagged, ready = true, false, false
 C_QuestLog = {
     GetNumQuestLogEntries = function() return #entries, total end,
+    GetMaxNumQuestsCanAccept = function() return capacity end,
     GetInfo = function(index) return entries[index] end,
     IsOnQuest = function() return isOnQuest end,
     IsQuestFlaggedCompleted = function() return flagged end,
@@ -38,9 +39,11 @@ equal(data.active[1].objectives[1].fulfilled, 0, "compteur à zéro")
 equal(data.active[1].complete, false, "quête ouverte")
 equal(data.active[1].readyForTurnIn, false, "rendu non disponible")
 equal(data.activeCapturedAt, 100, "date du journal")
+equal(data.activeCapacity, 40, "capacité native")
 
-objectives, ready = { { text = "Éclaireurs", finished = true, numFulfilled = 3, numRequired = 3 } }, true
+objectives, ready, capacity = { { text = "Éclaireurs", finished = true, numFulfilled = 3, numRequired = 3 } }, true, secret
 data, status = readQuests(nil, data, false, 101)
+equal(data.activeCapacity, nil, "capacité indisponible")
 equal(status, "ok", "journal précédant le rendu")
 equal(data.active[1].complete, true, "état synthétique conservé")
 equal(data.active[1].readyForTurnIn, true, "prête à rendre")

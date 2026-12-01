@@ -169,7 +169,7 @@ function Navigation:update(step, manual)
         self.questAttempted, self.followAttempted, self.followRefused = nil, nil, nil
     end
 
-    local questMap = point and step.guidance == "quete" and Game.questLocation(step, point)
+    local questMap = step and step.guidance == "quete" and Game.questLocation(step, point)
     local questID = questMap and step.questId or nil
     if not questID then
         for _, candidate in ipairs(step and step.questCandidates or {}) do
@@ -186,7 +186,7 @@ function Navigation:update(step, manual)
         self.questAttempted = nil
     end
     if Game.inCombat() then return "Guidage mis à jour après le combat." end
-    if manual and not point then return "Aucun repère exploitable pour cette étape." end
+    if manual and not point and not questID then return "Aucun repère exploitable pour cette étape." end
 
     local owned = self.owned
     local previousNative = owned.tracked
@@ -226,8 +226,8 @@ function Navigation:update(step, manual)
         end
         if not current and point then self.attempted = nil end
     end
-    if not point then return current and "Retrait du dernier repère en attente." or nil end
     if not manual and questID and not current and self:trackQuest(questID) then return "Suivi Blizzard de la quête." end
+    if not point then return current and "Retrait du dernier repère en attente." or nil end
     if samePoint(current, point) then
         owned.stepID = key
         if questTracked then return "Suivi Blizzard de la quête." end

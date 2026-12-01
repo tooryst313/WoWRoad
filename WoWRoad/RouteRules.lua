@@ -24,9 +24,17 @@ function Rules.skippable(step)
     return step.optional == true
 end
 
+local accent = {
+    ["à"] = "a", ["À"] = "a", ["â"] = "a", ["Â"] = "a", ["ç"] = "c", ["Ç"] = "c",
+    ["é"] = "e", ["É"] = "e", ["è"] = "e", ["È"] = "e", ["ê"] = "e", ["Ê"] = "e",
+    ["ë"] = "e", ["Ë"] = "e", ["î"] = "i", ["Î"] = "i", ["ï"] = "i", ["Ï"] = "i",
+    ["ô"] = "o", ["Ô"] = "o", ["œ"] = "oe", ["Œ"] = "oe", ["û"] = "u", ["Û"] = "u",
+    ["’"] = " ", [" "] = " ", [" "] = " ",
+}
+
 local function normalize(value)
-    return " " .. value:lower():gsub("É", "é"):gsub("È", "è"):gsub("À", "à")
-        :gsub("\194\160", " "):gsub("\226\128\175", " "):gsub("[%p%c]+", " ")
+    local text = value:lower():gsub("[\194-\244][\128-\191]+", accent)
+    return " " .. text:gsub("[%p%c]+", " "):gsub("(%a%a%a+)[sx]%f[%A]", "%1")
         :gsub("%s+", " ") .. " "
 end
 

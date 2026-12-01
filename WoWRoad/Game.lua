@@ -113,25 +113,29 @@ end
 
 function Game.questLocation(step, point)
     local log = C_QuestLog or {}
-    if step.action ~= "objectif" or not point then return end
+    if step.action ~= "objectif" then return end
     local quest = Game.quest(step.questId)
-    if quest.active ~= true or not quest.rows then return end
+    if quest.active ~= true or quest.complete then return end
+    if point and not quest.rows then return end
     -- Un point Blizzard est associé à la quête, sans identifiant de ligne.
     local pending
-    for _, row in ipairs(quest.rows) do
-        if not row.finished then
-            if pending then return end
-            pending = row
+    if point then
+        for _, row in ipairs(quest.rows) do
+            if not row.finished then
+                if pending then return end
+                pending = row
+            end
         end
+        if not pending then return end
+        local matched, hasTerms = Rules.matchObjective(step, quest.rows, quest.soleNative)
+        if hasTerms and matched ~= pending then return end
     end
-    if not pending then return end
-    local matched, hasTerms = Rules.matchObjective(step, quest.rows, quest.soleNative)
-    if hasTerms and matched ~= pending then return end
 
     local function validPoint(mapID, x, y)
         if type(mapID) ~= "number" or type(x) ~= "number" or type(y) ~= "number"
             or mapID < 1 or x ~= x or y ~= y or x < 0 or x > 1 or y < 0 or y > 1
             or (x == 0 and y == 0) then return end
+        if not point then return mapID end
         -- A native objective on a different map is relevant when the player is on that map.
         if mapID ~= point.uiMapId then return mapID == Game.playerMap() and mapID or nil end
         local a, b = call(CreateVector2D, x, y), call(CreateVector2D, point.x / 100, point.y / 100)
@@ -141,7 +145,9 @@ function Game.questLocation(step, point)
     local nextMap = validPoint(call(log.GetNextWaypoint, step.questId))
     if nextMap then return nextMap end
     local current = Game.playerMap()
-    local maps = current and current ~= point.uiMapId and { current, point.uiMapId } or { point.uiMapId }
+    local maps = {}
+    if current then maps[#maps + 1] = current end
+    if point and point.uiMapId ~= current then maps[#maps + 1] = point.uiMapId end
     for _, mapID in ipairs(maps) do
         local pois = call(log.GetQuestsOnMap, mapID)
         if type(pois) == "table" then

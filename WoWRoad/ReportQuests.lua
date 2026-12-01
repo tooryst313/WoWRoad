@@ -194,6 +194,8 @@ function Data.quests(_, previous, scanCompleted, now)
     local active, incomplete, total, seen = readActive(log)
     local lastCompleteActive = lastComplete(data.activeStatus, data.active, data.activeCapturedAt, data.lastCompleteActive)
     data.activeTotal, data.activeVisible = total, active and #active
+    local capacity = call(log.GetMaxNumQuestsCanAccept)
+    data.activeCapacity = integer(capacity, 1) and capacity or nil
     if active and not (incomplete and #active == 0 and data.active and #data.active > 0) then
         data.active, data.activeCapturedAt = active, now
         data.activeRetained = nil

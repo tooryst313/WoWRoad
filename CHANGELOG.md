@@ -1,5 +1,11 @@
 # Historique des versions
 
+## 0.1.7
+
+- Utilise le suivi Blizzard pour les objectifs actifs dont la route ne connaît pas les coordonnées.
+- Affiche les lignes natives des objectifs regroupés au même point, y compris si leurs libellés de catalogue sont identiques.
+- Ajoute au rapport la capacité du journal lorsque le client la fournit.
+
 ## 0.1.6
 
 - Enregistre un rapport local par personnage, avec provenance et état de lecture du journal.

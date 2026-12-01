@@ -36,7 +36,7 @@ function Groups.new(route, positions)
 end
 
 function Groups:read(entry, journal)
-    local lineUses, rows = {}, {}
+    local lineUses, rows, byQuest = {}, {}, {}
     for i, step in ipairs(entry.steps) do
         local id = step.questId
         local state = journal[id]
@@ -47,11 +47,34 @@ function Groups:read(entry, journal)
             line = line,
             questDone = state.turnedIn or state.complete,
         }
+        byQuest[id] = byQuest[id] or {}
+        table.insert(byQuest[id], rows[i])
+    end
+
+    -- When every native row belongs to this exact location, identical catalogue
+    -- labels can still be displayed together. All rows must finish at the stop.
+    for id, members in pairs(byQuest) do
+        local native = journal[id].rows
+        local point = Rules.reliablePoint(members[1].step)
+        local collocated = #members > 1 and native and #native == #members and point
+        local ambiguous
+        for _, member in ipairs(members) do
+            local other = Rules.reliablePoint(member.step)
+            collocated = collocated and other and point.uiMapId == other.uiMapId and point.phase == other.phase
+                and point.x == other.x and point.y == other.y
+            if not member.line or lineUses[member.line] ~= 1 then ambiguous = true end
+        end
+        if collocated and ambiguous then
+            for index, member in ipairs(members) do member.line = native[index] end
+        else
+            for _, member in ipairs(members) do
+                if member.line and lineUses[member.line] ~= 1 then member.line = nil end
+            end
+        end
     end
 
     local pending, last = 0, nil
     for _, row in ipairs(rows) do
-        if row.line and lineUses[row.line] ~= 1 then row.line = nil end
         local line = row.line
         row.done = row.questDone or (line and line.finished == true)
         if not row.done then pending, last = pending + 1, row.step end

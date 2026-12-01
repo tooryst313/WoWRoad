@@ -1,4 +1,3 @@
-
 do
     local getWaypoint = C_Map.GetUserWaypoint
     local getObjectiveCount = C_QuestLog.GetNumQuestObjectives
@@ -79,6 +78,39 @@ do
     journal[794].rows[1] = counter("Médaillon de la Lame ardente", 1, 1, true)
     event("QUEST_LOG_UPDATE")
     for _, step in ipairs(steps) do equal(state().finished[step.id], "termine") end
+    local first = objective(91001, "Object:1", "Feu de camp")
+    local second = objective(91001, "Object:2", "Feu de camp")
+    second.id = "feu-2"
+    local native = objective(91002, "Trigger:1", "Interagir")
+    native.point = nil
+    local nextMap = { id = "rendu-carte", action = "rendre", questId = 91002,
+        questName = "Rendu", instruction = "Rends la quête.", guidance = "repere",
+        point = { uiMapId = 1413, x = 56, y = 20, quality = "source" } }
+    local testRoute = { schema = "wowpex.route/1", routeId = "terrain-v3", revision = 1,
+        steps = { first, second, native, nextMap },
+        objectiveGroups = { { id = "meme-lieu", name = "Objectifs du secteur", point = first.point,
+            stepIds = { first.id, second.id } } } }
+    boot(testRoute, nil, nil, function()
+        mapID = 1411
+        journal[91001] = { active = true, rows = { counter("Feu allumé", 0, 1), counter("Repos amplifié", 0, 1) } }
+        journal[91002] = { active = true }
+    end)
+    equal(panel.text:GetText(), "Feu allumé — 0/1\nRepos amplifié — 0/1")
+    journal[91001].rows[1] = counter("Feu allumé", 1, 1, true)
+    event("QUEST_LOG_UPDATE")
+    equal(panel.text:GetText(), "✓ Feu allumé — 1/1\nRepos amplifié — 0/1")
+    questWaypoint = { 1413, .56, .20 }
+    journal[91001].rows[2] = counter("Repos amplifié", 1, 1, true)
+    event("QUEST_LOG_UPDATE")
+    active(native.id)
+    equal(traced, 91002, "suivi natif sans coordonnées dans la route")
+    journal[91002].complete = true
+    event("QUEST_LOG_UPDATE")
+    active(nextMap.id)
+    equal(waypoint.uiMapID, 1413, "repère sur la carte de destination")
+    journal[91002] = { turnedIn = true }
+    event("QUEST_TURNED_IN", 91002)
+    equal(state().finished[nextMap.id], "termine")
     C_QuestLog.GetNumQuestObjectives = getObjectiveCount
-    print("Terrain : compteurs natifs, groupe complet, étage de grotte et reprise du repère.")
+    print("Terrain : compteurs groupés, étape sans coordonnées et changement de carte.")
 end
