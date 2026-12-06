@@ -176,7 +176,7 @@ function S.Refresh(obs)
         S.craftHere[#S.craftHere+1]=knife
     end
     for _,o in ipairs(current and progression and progression.opportunities[current.id] or {}) do
-        local unlocked=obs.level and obs.level>=o.minLevel
+        local unlocked=obs.level and obs.level>=o.minLevel and obs.journalFree~=0
         for _,id in ipairs(o.requires or {}) do
             if not S.Evaluate(byId[id],obs) then unlocked=false end
         end

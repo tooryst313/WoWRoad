@@ -35,7 +35,7 @@ function S.Sample()
     local log=C_QuestLog or {}
     local obs={at=time(),level=read(UnitLevel,"player"),xp=read(UnitXP,"player"),maxXP=read(UnitXPMax,"player"),
         position=S.Position(),quests={},items={},skills={},recipes={},availability={}}
-    local count=read(log.GetNumQuestLogEntries)
+    local count,activeCount=read(log.GetNumQuestLogEntries)
     local active={}
     if count and log.GetInfo then
         for i=1,count do
@@ -44,6 +44,10 @@ function S.Sample()
         end
     end
     obs.active=active
+    local cap=read(log.GetMaxNumQuestsCanAccept)
+    if type(cap)=="number" and cap>0 and type(activeCount)=="number" then
+        obs.journalFree=math.max(0,cap-activeCount)
+    end
     local function status(fn,v)
         if not fn then return "indisponible" elseif v==nil then return "inconnu" end
         return "observé"
@@ -115,7 +119,7 @@ end
 
 function S.Report(obs)
     local v,b,_,toc=read(GetBuildInfo)
-    S.state.report={addon="0.2.0",route=S.route.id,revision=S.route.revision,version=v,build=b,interface=toc,
+    S.state.report={addon="0.2.6",route=S.route.id,revision=S.route.revision,version=v,build=b,interface=toc,
         name=read(UnitName,"player"),realm=read(GetRealmName),guid=read(UnitGUID,"player"),
         at=obs.at,observation=obs,navDiagnostic=S.navDiagnostic,activeGroup=(S.route.groups[S.state.cursor] or {}).id,
         groups=S.state.groups,completedQuests=S.state.history,events=S.state.events,detour=S.state.detour}

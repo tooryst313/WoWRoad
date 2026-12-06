@@ -54,36 +54,54 @@ local function paint(pool,parent,coords,area)
     end
     for i=count+1,#pool do pool[i]:Hide() end
 end
-local function drawObjectives(pos,project)
-    local pins,outlines={},{}
+-- Intersection segment/cercle, d'après le découpage du tracé dans Polestar Nav/Pins.lua.
+local function clipCircle(ax,ay,bx,by,radius)
+    local dx,dy=bx-ax,by-ay
+    local a=dx*dx+dy*dy
+    if a==0 then return end
+    local b=ax*dx+ay*dy
+    local disc=b*b-a*(ax*ax+ay*ay-radius*radius)
+    if disc<=0 then return end
+    local root=sqrt(disc)
+    local first,last=math.max(0,(-b-root)/a),math.min(1,(-b+root)/a)
+    if first<last then return first,last end
+end
+-- Découpe aussi les contours : leurs deux sommets peuvent être hors écran.
+local function drawObjectives(pos,project,segment,aimPoint,now)
+    local pins,outlines,seen={},{},{}
     local group=S.route.groups[S.state.cursor]
     if group and pos then
+        local priority={visited=1,spawn=2,named=3,selected=4}
+        local function pin(candidate,selected,single)
+            local coords=project(candidate.world)
+            if not coords then return end
+            local style=selected and "selected" or (S.SpawnRecentlyVisited(candidate,now) and "visited"
+                or (single and "named" or "spawn"))
+            local key=candidate.worldKey
+            local entry=seen[key]
+            if entry then
+                -- Un point partagé reste disponible si un autre objectif le propose.
+                if priority[style]>priority[entry.style] then entry.style=style end
+                return
+            end
+            entry={coords=coords,style=style}
+            pins[#pins+1]=entry;seen[key]=entry
+        end
         for _,objective in ipairs(group.objectives) do
             local row=S.rows[objective.id]
             local point=objective.point
             if objective.kind=="objective" and point and row and not row.done and not row.locked
-                and (not pos.map or point.uiMapId==pos.map) then
-                local function pin(position,area)
-                    local coords=project(S.World(position))
-                    if coords and #pins<16 then pins[#pins+1]={coords=coords,area=area} end
-                end
-                local zones=S.progression and S.progression.zones[objective.id]
-                for _,zone in ipairs(zones or {{point=point,contour=objective.contour}}) do
-                    local polygon=zone.contour
-                    local area=polygon and #polygon>=3
-                    pin(zone.point,area)
-                    if area and #outlines+#polygon<120 then
-                        for i=1,#polygon+1 do
-                            local vertex=polygon[(i-1)%#polygon+1]
-                            outlines[#outlines+1]=project(S.World({uiMapId=zone.point.uiMapId,frame=zone.point.frame,x=vertex[1],y=vertex[2]}))
-                        end
-                        outlines[#outlines+1]=false
+                and point.uiMapId==pos.map then
+                local geo=S.ObjectiveGeometry(objective)
+                local selectedKey=S.aim==objective and aimPoint and S.PointKey(aimPoint)
+                for _,candidate in ipairs(geo.points) do
+                    if S.SpawnEligible(objective,candidate,pos) then
+                        pin(candidate,candidate.key==selectedKey,#geo.points==1)
                     end
                 end
-                if not zones and objective.contour and #objective.contour>=3 then
-                    for i=1,math.min(2,#(objective.alternatives or {})) do
-                        local alternative=objective.alternatives[i]
-                        if alternative.uiMapId==point.uiMapId then pin(alternative,true) end
+                if #geo.outline>=3 and geo.points[1] and S.SpawnEligible(objective,geo.points[1],pos) then
+                    for i=1,#geo.outline do
+                        segment(outlines,geo.outline[i],geo.outline[i%#geo.outline+1])
                     end
                 end
             end
@@ -92,51 +110,92 @@ local function drawObjectives(pos,project)
     paint(areaLines,Minimap,outlines,true)
     for i,entry in ipairs(pins) do
         local pin=areaPins[i]
-        if not pin then pin=Minimap:CreateTexture(nil,"OVERLAY");areaPins[i]=pin end
-        local size=entry.area and 8 or 12
-        pin:SetSize(size,size)
-        pin:SetTexture("Interface\\AddOns\\SillageRoute\\Media\\"..(entry.area and "ring.tga" or "pin.tga"))
-        if entry.area then pin:SetVertexColor(.38,.83,1,.9) else pin:SetVertexColor(1,.78,.28,1) end
-        pin:SetPoint("CENTER",Minimap,"TOPLEFT",entry.coords[1],-entry.coords[2])
-        pin:Show()
+        if not pin then
+            pin={texture=Minimap:CreateTexture(nil,"OVERLAY")}
+            areaPins[i]=pin
+        end
+        local texture=pin.texture
+        if pin.style~=entry.style then
+            local area=entry.style=="spawn" or entry.style=="visited"
+            local size=area and 8 or 12
+            texture:SetSize(size,size)
+            texture:SetTexture("Interface\\AddOns\\SillageRoute\\Media\\"..(area and "ring.tga" or "pin.tga"))
+            texture:SetDrawLayer("OVERLAY",entry.style=="selected" and 2 or (area and 0 or 1))
+            if entry.style=="visited" then texture:SetVertexColor(.65,.65,.65,.7)
+            elseif area then texture:SetVertexColor(.38,.83,1,.9)
+            else texture:SetVertexColor(1,.78,.28,1) end
+            pin.style=entry.style
+        end
+        local x,y=entry.coords[1],entry.coords[2]
+        if pin.x~=x or pin.y~=y then
+            texture:ClearAllPoints()
+            texture:SetPoint("CENTER",Minimap,"TOPLEFT",x,-y)
+            pin.x,pin.y=x,y
+        end
+        if not pin.shown then texture:Show();pin.shown=true end
     end
-    for i=#pins+1,#areaPins do areaPins[i]:Hide() end
+    for i=#pins+1,#areaPins do
+        local pin=areaPins[i]
+        if pin.shown then pin.texture:Hide();pin.shown=false end
+    end
 end
-local function draw(pos,goal)
+local function draw(pos,goal,aimPoint,now)
     local map=WorldMapFrame and WorldMapFrame:IsShown() and WorldMapFrame:GetMapID()
     local canvas=map and WorldMapFrame.GetCanvas and WorldMapFrame:GetCanvas()
     local b=map and S.route.frames.forever[tostring(map)]
     local world,mini={},{}
     local w,h=Minimap:GetWidth(),Minimap:GetHeight()
-    local diameter=S.read(C_Minimap and C_Minimap.GetViewRadius)
-    if not diameter then
+    local radius=S.read(C_Minimap and C_Minimap.GetViewRadius)
+    if type(radius)~="number" or radius<=0 then
         local outdoor={466.667,400,333.333,266.667,200,133.333}
         local indoor={300,240,180,120,80,50}
         local zoom=Minimap:GetZoom() or 0
-        diameter=((IsIndoors() and indoor or outdoor)[zoom+1] or outdoor[1])/2
+        radius=((IsIndoors() and indoor or outdoor)[zoom+1] or outdoor[1])/2
     end
     local cvar=C_CVar and C_CVar.GetCVarBool or GetCVarBool
     local rotates=S.read(cvar,"rotateMinimap") and not S.read(C_Minimap and C_Minimap.IsRotateMinimapIgnored)
     local rotation=rotates and (S.read(GetPlayerFacing) or 0) or 0
     local cos,sin=math.cos(rotation),math.sin(rotation)
-    local function miniPoint(p)
-        if not p or not pos or p.c~=pos.c or not diameter or diameter<=0 then return false end
-        local n,e=p.x-pos.x,pos.y-p.y
-        if n*n+e*e>diameter*diameter then return false end
-        return {w/2+(e*cos+n*sin)*w/(2*diameter),h/2-(n*cos-e*sin)*h/(2*diameter)}
+    local function onMinimap(n,e)
+        return {w/2+(e*cos+n*sin)*w/(2*radius),h/2-(n*cos-e*sin)*h/(2*radius)}
     end
-    local function project(p)
+    local function miniPoint(p)
+        if not p or not pos or p.c~=pos.c then return false end
+        local n,e=p.x-pos.x,pos.y-p.y
+        if n*n+e*e>radius*radius then return false end
+        return onMinimap(n,e)
+    end
+    local function miniSegment(pool,a,b)
+        if not pos or not a or not b or (a.c and a.c~=pos.c) or (b.c and b.c~=pos.c) then return end
+        local ax,ay=a.x-pos.x,pos.y-a.y
+        local bx,by=b.x-pos.x,pos.y-b.y
+        local first,last=clipCircle(ax,ay,bx,by,radius)
+        if first then
+            pool[#pool+1]=onMinimap(ax+(bx-ax)*first,ay+(by-ay)*first)
+            pool[#pool+1]=onMinimap(ax+(bx-ax)*last,ay+(by-ay)*last)
+            pool[#pool+1]=false
+        end
+    end
+    local function projectWorld(p)
         if b and canvas and pos and pos.c==b.c then
             world[#world+1]={(p.y-b.left)/(b.right-b.left)*canvas:GetWidth(),(p.x-b.top)/(b.bottom-b.top)*canvas:GetHeight()}
         end
-        mini[#mini+1]=miniPoint(p)
     end
     if pos and goal and points then
-        project(pos)
-        for i=index,#points do project(points[i]) end
+        projectWorld(pos)
+        local previous=pos
+        for i=index,#points do
+            -- Find retourne des nœuds x/y/z. Leur continent est celui
+            -- de l'appel Find, contrôlé avant de demander le chemin.
+            local point=points[i]
+            miniSegment(mini,previous,point)
+            projectWorld(point)
+            previous=point
+        end
     end
     paint(worldLines,canvas,world);paint(miniLines,Minimap,mini)
-    drawObjectives(pos,miniPoint)
+    drawObjectives(pos,miniPoint,miniSegment,aimPoint,now)
+    S.DrawWorldQuests(aimPoint)
 end
 
 function S.NavTick(now)
@@ -144,7 +203,7 @@ function S.NavTick(now)
     local pos=S.Position()
     local p=S.Waypoint(aim,pos,now)
     local goal=p and S.World(p)
-    local key=p and table.concat({aim.id,p.uiMapId,p.x,p.y},":")
+    local key=p and aim.id..":"..S.PointKey(p)
     local engine=SillageRoute_NavEngine
     if key~=target then
         token=token+1
@@ -167,7 +226,7 @@ function S.NavTick(now)
         end
     end
     if not goal or not pos or goal.c~=pos.c then
-        draw(pos,nil);S.arrow:Hide();return
+        draw(pos,nil,nil,now);S.arrow:Hide();return
     end
     if not engine and not InCombatLockdown() then
         local load=C_AddOns and C_AddOns.LoadAddOn
@@ -200,6 +259,6 @@ function S.NavTick(now)
     local facing=S.read(GetPlayerFacing) or 0
     S.arrow.tex:SetRotation(atan2(nextPoint.y-pos.y,nextPoint.x-pos.x)-facing)
     S.arrow.label:SetText((following and "Sentier Polestar" or (points and "Chemin" or "Direction estimée")).." · "..math.floor(distance(pos,goal)).." yd")
-    S.arrow:Show();draw(pos,goal)
+    S.arrow:Show();draw(pos,goal,p,now)
 end
 

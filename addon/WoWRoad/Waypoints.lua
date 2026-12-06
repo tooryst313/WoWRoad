@@ -1,67 +1,122 @@
 local _, S=...
--- Comme le cycle de cibles de Polestar, la visite fait avancer le guidage.
--- Les compteurs et la validation restent dans Groupes.lua.
-local current, group, state
-local function safe(aim, point, pos)
-    if point.uiMapId~=aim.point.uiMapId then return false end
-    if pos.map and pos.map~=point.uiMapId then return false end
-    if aim.point.z and (not point.z or not pos.z or math.abs(point.z-pos.z)>9) then return false end
-    if aim.point.phase and point.phase and aim.point.phase~=point.phase then return false end
+-- Une visite ne valide jamais un objectif : Groupes.lua lit le journal natif.
+-- Cache limité au groupe courant, non sérialisé (pas de changement de sauvegarde).
+local current, group, state, route
+local VISIT_RADIUS, VISIT_MEMORY, REFUSAL, HYSTERESIS=12,300,20,4
+
+function S.PointKey(p)
+    return table.concat({p.uiMapId,p.frame or "era",p.x,p.y,tostring(p.z or ""),tostring(p.phase or "")},":")
+end
+
+local function cache(aim)
+    if S.state~=state or S.state.cursor~=group or S.route~=route then
+        state,group,route,current=S.state,S.state.cursor,S.route,{}
+    end
+    local obj=current[aim]
+    if obj then return obj end
+    local points,seen,worldSeen,outline={},{},{},{}
+    local function add(point)
+        local key=S.PointKey(point)
+        if seen[key] then return end
+        seen[key]=true
+        -- Les autres cartes restent dans Route.lua, sans détour implicite.
+        if point.uiMapId~=aim.point.uiMapId then return end
+        local world=S.World(point)
+        if world then
+            local worldKey=table.concat({world.c,world.x,world.y,tostring(world.z or ""),tostring(point.phase or "")},":")
+            if not worldSeen[worldKey] then
+                worldSeen[worldKey]=true
+                points[#points+1]={point=point,world=world,key=key,worldKey=worldKey}
+            end
+        end
+    end
+    add(aim.point)
+    for _,point in ipairs(aim.alternatives or {}) do add(point) end
+    for _,point in ipairs(aim.spawns or {}) do add(point) end
+    for _,vertex in ipairs(aim.contour or {}) do
+        local world=S.World({uiMapId=aim.point.uiMapId,frame=aim.point.frame,x=vertex[1],y=vertex[2]})
+        if world then outline[#outline+1]=world end
+    end
+    obj={points=points,outline=outline}
+    current[aim]=obj
+    return obj
+end
+
+-- Partagé par le guidage et l'affichage. Ne jamais interpréter une phase
+-- inconnue comme la confirmation d'une phase explicitement demandée.
+function S.SpawnEligible(aim,candidate,pos)
+    local point=candidate.point
+    if not pos or candidate.world.c~=pos.c or pos.map~=point.uiMapId
+        or point.uiMapId~=aim.point.uiMapId then return false end
+    if point.phase~=nil and pos.phase~=point.phase then return false end
+    if aim.point.phase~=nil and point.phase~=aim.point.phase then return false end
+    if aim.point.z and not point.z then return false end
+    if point.z and (not pos.z or math.abs(point.z-pos.z)>9) then return false end
     return true
+end
+
+function S.ObjectiveGeometry(aim)
+    return cache(aim)
+end
+
+function S.SpawnRecentlyVisited(candidate,now)
+    return candidate.visitedAt and now-candidate.visitedAt<VISIT_MEMORY
 end
 
 function S.Waypoint(aim,pos,now)
     if not aim or not aim.point then return nil end
-    if not pos or aim.path or aim.kind~="objective" or not aim.alternatives
+    -- Destination éditoriale conservée pour l'entrée de carte, les sentiers,
+    -- et les intérieurs sans altitude. Aucun nouveau choix à l'aveugle.
+    if not pos or pos.map~=aim.point.uiMapId or aim.path or aim.kind~="objective"
         or (IsIndoors and IsIndoors() and not aim.point.z) then return aim.point end
-    if S.state~=state or S.state.cursor~=group then
-        state,group,current=S.state,S.state.cursor,{}
-    end
-    local obj=current[aim.id]
-    if not obj then
-        local points,seen={},{}
-        local function add(point)
-            local key=table.concat({point.uiMapId,point.frame or "era",point.x,point.y,point.z or ""},":")
-            if seen[key] then return end
-            seen[key]=true
-            local world=S.World(point)
-            if world then points[#points+1]={point=point,world=world} end
-        end
-        add(aim.point)
-        for _,point in ipairs(aim.alternatives) do add(point) end
-        for _,zone in ipairs(S.progression and S.progression.zones[aim.id] or {}) do
-            add(zone.point)
-            for _,point in ipairs(zone.points) do add(point) end
-        end
-        obj={points=points,visited={},refused={}}
-        current[aim.id]=obj
-    end
-    if now<(obj.next or 0) and obj.chosen and safe(aim,obj.chosen.point,pos) then return obj.chosen.point end
-    obj.next=now+1
-    local best,minDistance,currentDistance
+    local obj=cache(aim)
+    local chosen=obj.chosen
+    if now<(obj.next or 0) and chosen and S.SpawnEligible(aim,chosen,pos)
+        and now>=(chosen.refusedUntil or 0) then return chosen.point end
+    obj.next=now+.5
+    local fresh,freshDistance,currentDistance,oldest,oldestDistance,inside,insideDistance
     for _,candidate in ipairs(obj.points) do
-        if candidate.world.c==pos.c and safe(aim,candidate.point,pos) then
-            local distance=S.Distance(pos,candidate.world)
-            if S.Arrived(candidate.point,pos) then obj.visited[candidate]=true end
-            if not obj.visited[candidate] and now>=(obj.refused[candidate] or 0) then
-                if candidate==obj.chosen then currentDistance=distance end
-                if not best or distance<minDistance then best,minDistance=candidate,distance end
+        if S.SpawnEligible(aim,candidate,pos) then
+            local d=S.Distance(pos,candidate.world)
+            local z=candidate.point.z
+            local reached=d<=VISIT_RADIUS and (not z or math.abs(z-pos.z)<8)
+            if reached and not candidate.inside then candidate.visitedAt=now end
+            candidate.inside=reached
+            if now>=(candidate.refusedUntil or 0) then
+                if reached then
+                    if not inside or d<insideDistance then inside,insideDistance=candidate,d end
+                elseif not S.SpawnRecentlyVisited(candidate,now) then
+                    if candidate==chosen then currentDistance=d end
+                    if not fresh or d<freshDistance then fresh,freshDistance=candidate,d end
+                elseif not oldest or candidate.visitedAt<oldest.visitedAt
+                    or (candidate.visitedAt==oldest.visitedAt and d<oldestDistance) then
+                    oldest,oldestDistance=candidate,d
+                end
             end
+        else
+            candidate.inside=false
         end
     end
-    if best and (not currentDistance or minDistance+28<currentDistance) then obj.chosen=best end
-    return obj.chosen and now>=(obj.refused[obj.chosen] or 0) and safe(aim,obj.chosen.point,pos)
-        and obj.chosen.point or aim.point
+    if fresh then
+        obj.chosen=(currentDistance and freshDistance+math.min(HYSTERESIS,currentDistance*.1)>=currentDistance) and chosen or fresh
+    else
+        -- Tous visités : repartir vers le moins récent hors du rayon immédiat.
+        -- Si tous sont refusés, ne pas réintroduire le point principal par défaut.
+        obj.chosen=oldest or inside
+    end
+    return obj.chosen and obj.chosen.point
 end
 
 function S.RefuseWaypoint(aim,p,now)
-    local obj=aim and current and current[aim.id]
+    local obj=aim and current and current[aim]
     if obj and obj.chosen and obj.chosen.point==p then
-        obj.refused[obj.chosen]=now+20
+        obj.chosen.refusedUntil=now+REFUSAL
         obj.next=0
     end
 end
 
 function S.ResetWaypoints(id)
-    if current then current[id]=nil end
+    if current then
+        for aim in pairs(current) do if aim.id==id then current[aim]=nil end end
+    end
 end

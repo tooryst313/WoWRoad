@@ -97,8 +97,23 @@ local function rows(f,list,craft)
         local done,count,need,note=S.Evaluate(o,S.obs)
         local locked=(S.rows[o.id] or {}).locked
         local prefix=done and "✓ " or (locked and "· " or (o==S.aim and "› " or "○ "))
-        local text=prefix..o.label
-        if need or o.kind=="objective" then text=text.."   "..(count or "?").."/"..(need or o.quantity or "?") end
+        local objectiveLabel, nativeCount=o.label,false
+        if o.kind=="objective" then
+            -- Même couple quête/indice que S.Evaluate, jamais le suffixe QuestieDB.
+            local q=S.obs.quests and S.obs.quests[o.questId]
+            local native=q and q.active and q.rows and q.rows[o.index]
+            if native and type(native.text)=="string" and native.text:find("%S") then
+                objectiveLabel=native.text
+                -- Le libellé natif peut déjà contenir le compteur, avant ou après le texte.
+                if type(count)=="number" and type(need)=="number" then
+                    nativeCount=objectiveLabel:find("%f[%d]"..count.."%s*/%s*"..need.."%f[^%d]")~=nil
+                else
+                    nativeCount=objectiveLabel:find("%f[%d]%d+%s*/%s*%d+%f[^%d]")~=nil
+                end
+            end
+        end
+        local text=prefix..objectiveLabel
+        if not nativeCount and (need or o.kind=="objective") then text=text.."   "..(count or "?").."/"..(need or o.quantity or "?") end
         if note then text=text.."  ("..note..")" end
         y=row(f,i,y,text,done and {.53,.82,.59} or (locked and {.65,.65,.65} or {1,.94,.79}),function(_,mouse)
             if locked or done or (craft and not S.state.craft) then return end
@@ -152,7 +167,7 @@ local function build()
     window:SetScript("OnHide",stopMoving)
     placeWindow()
     routeBox=box(routeHeight,window,0);craftBox=box(craftHeight,routeBox,-gap)
-    S.GearNotice(routeBox)
+    S.StartGearAdvice()
     addDragHandle(routeBox,0)
     addDragHandle(craftBox,38)
     craftBox.title:SetText("Craft");craftCheck=CreateFrame("CheckButton",nil,craftBox,"UICheckButtonTemplate")
