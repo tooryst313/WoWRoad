@@ -1,0 +1,238 @@
+local _, S=...
+local tracker=CreateFrame("Frame")
+local routeBox,craftBox,craftCheck,showPending
+local window,position,moving
+local panelWidth,routeHeight,craftHeight,gap=370,298,190,4
+local windowHeight=routeHeight+craftHeight+gap
+local elapsed,dirty,ready=0,false,false
+local function label(parent,template,x,y)
+    local f=parent:CreateFontString(nil,"OVERLAY",template)
+    f:SetPoint("TOPLEFT",parent,"TOPLEFT",x,y);f:SetJustifyH("LEFT")
+    return f
+end
+local function button(parent,title,fn)
+    local b=CreateFrame("Button",nil,parent,"UIPanelButtonTemplate")
+    b:SetText(title);b:SetScript("OnClick",fn);return b
+end
+local function box(height,anchor,offset)
+    local f=CreateFrame("Frame",nil,window,"BackdropTemplate")
+    f:SetSize(panelWidth,height)
+    f:SetPoint("TOPLEFT",anchor,anchor==window and "TOPLEFT" or "BOTTOMLEFT",0,offset)
+    f:SetBackdrop({bgFile="Interface\\DialogFrame\\UI-DialogBox-Background",edgeFile="Interface\\Tooltips\\UI-Tooltip-Border",edgeSize=12})
+    f.title=label(f,"GameFontNormalLarge",12,-10)
+    f.tip=label(f,"GameFontHighlightSmall",12,-34);f.tip:SetWidth(344)
+    f.scroll=CreateFrame("ScrollFrame",nil,f,"UIPanelScrollFrameTemplate")
+    f.scroll:SetPoint("TOPLEFT",12,-70);f.scroll:SetPoint("BOTTOMRIGHT",-30,35)
+    f.child=CreateFrame("Frame",nil,f.scroll);f.child:SetSize(324,1);f.scroll:SetScrollChild(f.child)
+    f.buttons={};return f
+end
+local function placeWindow()
+    local width,height=UIParent:GetWidth(),UIParent:GetHeight()
+    if width<=0 or height<=0 then return end
+    local scale=math.min(1,width/panelWidth,height/windowHeight)
+    local right=math.max(0,math.min(position.right or 24,width-panelWidth*scale))
+    local top=math.max(0,math.min(position.top or 170,height-windowHeight*scale))
+    window:SetScale(scale)
+    window:ClearAllPoints()
+    window:SetPoint("TOPRIGHT",UIParent,"TOPRIGHT",-right/scale,-top/scale)
+end
+local function stopMoving()
+    if not moving then return end
+    moving=false
+    window:StopMovingOrSizing()
+    window:SetUserPlaced(false)
+    local right,top=window:GetRight(),window:GetTop()
+    if right and top then
+        local scale=window:GetEffectiveScale()/UIParent:GetEffectiveScale()
+        position.right=math.max(0,UIParent:GetRight()-right*scale)
+        position.top=math.max(0,UIParent:GetTop()-top*scale)
+    end
+    placeWindow()
+end
+local function addDragHandle(panel,rightInset)
+    local handle=CreateFrame("Frame",nil,panel)
+    handle:SetPoint("TOPLEFT",panel,"TOPLEFT",0,0)
+    handle:SetPoint("TOPRIGHT",panel,"TOPRIGHT",-rightInset,0)
+    handle:SetHeight(32)
+    handle:EnableMouse(true)
+    handle:RegisterForDrag("LeftButton")
+    handle:SetScript("OnDragStart",function()
+        if position.locked or moving then return end
+        window:StartMoving()
+        moving=true
+    end)
+    handle:SetScript("OnDragStop",stopMoving)
+end
+local function refresh()
+    local obs=S.Sample()
+    S.Refresh(obs);S.Report(obs);S.Paint()
+end
+local function row(f,i,y,text,color,click)
+    local b=f.buttons[i]
+    if not b then
+        b=CreateFrame("Button",nil,f.child);f.buttons[i]=b;b:SetWidth(324)
+        b:RegisterForClicks("LeftButtonUp","RightButtonUp")
+        b.txt=label(b,"GameFontHighlightSmall",0,-2);b.txt:SetWidth(320)
+    end
+    b:ClearAllPoints();b:SetPoint("TOPLEFT",0,-y);b.txt:SetText(text)
+    b.txt:SetTextColor(unpack(color));b:SetHeight(math.max(21,b.txt:GetStringHeight()+7))
+    b:SetScript("OnClick",click);b:Show();return y+b:GetHeight()
+end
+local function crop(f,n,height)
+    for i=n+1,#f.buttons do f.buttons[i]:Hide() end
+    f.child:SetHeight(math.max(1,height))
+end
+local function service(kind)
+    if S.state.detour then S.Detour(nil)
+    else
+        local v=S.Near(kind)
+        if not v then print("SillageRoute · Service sans position connue.") return end
+        S.Detour(v)
+    end
+    refresh()
+end
+local function rows(f,list,craft)
+    local y=0
+    for i,o in ipairs(list) do
+        local done,count,need,note=S.Evaluate(o,S.obs)
+        local locked=(S.rows[o.id] or {}).locked
+        local prefix=done and "✓ " or (locked and "· " or (o==S.aim and "› " or "○ "))
+        local text=prefix..o.label
+        if need or o.kind=="objective" then text=text.."   "..(count or "?").."/"..(need or o.quantity or "?") end
+        if note then text=text.."  ("..note..")" end
+        y=row(f,i,y,text,done and {.53,.82,.59} or (locked and {.65,.65,.65} or {1,.94,.79}),function(_,mouse)
+            if locked or done or (craft and not S.state.craft) then return end
+            if mouse=="RightButton" and (o.kind=="manual" or done==nil) then
+                S.state.manual[o.id]=true;S.Record("confirmation",o.id)
+            elseif mouse=="LeftButton" and o.point then
+                if craft then S.Detour({id=o.id,label=o.label,point=o.point,craft=true})
+                else S.state.selected=o.id;S.ResetWaypoints(o.id) end
+            end
+            refresh()
+        end)
+    end
+    crop(f,#list,y)
+end
+function S.Paint()
+    local st=S.state;local g=S.route.groups[st.cursor];local n=#S.route.groups
+    routeBox.title:SetText(g and (st.cursor.."/"..n.."  "..g.name) or "Parcours terminé")
+    local nextGroup=S.route.groups[st.cursor+1]
+    routeBox.tip:SetText(st.detour and ("Détour · "..st.detour.label) or (g and (g.instruction~="" and g.instruction or ("Suite · "..(nextGroup and nextGroup.name or "fin"))) or "Niveau et quêtes consignés dans le rapport local."))
+    routeBox.action:SetText(st.detour and "Reprendre" or "Vendeur")
+    routeBox.bags:SetText(S.obs.free==0 and "|cffff7050Sacs pleins|r" or ((S.obs.free or "?").." places libres"..(S.obs.slots and (" / "..S.obs.slots) or "")))
+    local objectives={}
+    for _,o in ipairs(g and g.objectives or {}) do objectives[#objectives+1]=o end
+    for _,o in ipairs(S.opportunities) do objectives[#objectives+1]=o end
+    rows(routeBox,objectives)
+    craftCheck:SetChecked(st.craft)
+    local list={}
+    if st.craft then
+        if not showPending then list=S.craftHere end
+    end
+    local pending=0
+    for _,group in ipairs(S.route.groups) do
+        for _,o in ipairs(group.craft) do
+            if S.Pending(o) then
+                pending=pending+1
+                if st.craft and showPending then list[#list+1]=o end
+            end
+        end
+    end
+    craftBox.tip:SetText(st.craft and (showPending and "Objectifs métiers en attente" or (#list==0 and "Aucun objectif métier dans ce groupe." or "Stocks observés dans les sacs")) or "Suivi métiers suspendu")
+    craftBox.action:SetText(showPending and "Secteur actuel" or ("En attente ("..pending..")"))
+    rows(craftBox,list,true)
+end
+local function build()
+    SillageRouteCharacter.window=SillageRouteCharacter.window or {}
+    position=SillageRouteCharacter.window
+    window=CreateFrame("Frame",nil,UIParent)
+    window:SetSize(panelWidth,windowHeight)
+    window:SetMovable(true)
+    window:SetClampedToScreen(true)
+    window:SetScript("OnHide",stopMoving)
+    placeWindow()
+    routeBox=box(routeHeight,window,0);craftBox=box(craftHeight,routeBox,-gap)
+    S.GearNotice(routeBox)
+    addDragHandle(routeBox,0)
+    addDragHandle(craftBox,38)
+    craftBox.title:SetText("Craft");craftCheck=CreateFrame("CheckButton",nil,craftBox,"UICheckButtonTemplate")
+    craftCheck:SetSize(24,24);craftCheck:SetPoint("TOPRIGHT",-9,-6)
+    craftCheck:SetScript("OnClick",function(self)
+        S.state.craft=self:GetChecked() and true or false
+        if not S.state.craft and S.state.detour and S.state.detour.craft then S.Detour(nil) end
+        refresh()
+    end)
+    routeBox.bags=routeBox:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
+    routeBox.bags:SetPoint("BOTTOMRIGHT",-12,14)
+    routeBox.action=button(routeBox,"Vendeur",function() service("vendor") end)
+    routeBox.action:SetPoint("BOTTOMLEFT",12,8);routeBox.action:SetSize(144,22)
+    craftBox.action=button(craftBox,"En attente",function() showPending=not showPending;S.Paint() end)
+    craftBox.action:SetPoint("BOTTOMLEFT",12,8);craftBox.action:SetSize(128,22)
+    local arrow=CreateFrame("Frame",nil,UIParent);S.arrow=arrow
+    arrow:SetSize(44,44);arrow:SetPoint("TOP",0,-95)
+    arrow.tex=arrow:CreateTexture(nil,"ARTWORK");arrow.tex:SetAllPoints()
+    arrow.tex:SetTexture("Interface\\AddOns\\SillageRoute\\Media\\arrow");arrow.tex:SetVertexColor(1,.82,.25)
+    arrow.label=arrow:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall");arrow.label:SetPoint("TOP",arrow,"BOTTOM");arrow:Hide()
+end
+
+SLASH_SILLAGEROUTE1="/sillage"
+SlashCmdList.SILLAGEROUTE=function(msg)
+    if not ready then return end
+    if msg=="lockposition" then
+        stopMoving()
+        position.locked=not position.locked
+        print(position.locked and "SillageRoute · Position verrouillée." or "SillageRoute · Position déverrouillée.")
+    elseif msg=="resetposition" then
+        stopMoving()
+        position.right,position.top=nil,nil
+        placeWindow()
+    elseif msg=="ignorer confirmer" then S.Skip();refresh()
+    elseif msg=="réparer" then service("repair")
+    elseif msg=="vendeur" then service("vendor")
+    elseif msg=="classe" then service("classe")
+    elseif msg=="métier" then service("métier")
+    elseif msg=="équipement" then S.Rewards()
+    elseif msg:match("^composant %d+$") then
+        local id=msg:match("%d+")
+        if S.state.craft then
+            local v=S.Near("item:"..id)
+            if v then v.craft=true;S.Detour(v);refresh()
+            else print("SillageRoute · Aucun vendeur documenté pour #"..id..". Consultez les stocks de Craft.") end
+        else print("SillageRoute · Activez Craft pour ce détour.") end
+    elseif msg=="vol" then service("flightmaster")
+    elseif msg=="auberge" then service("innkeeper")
+    elseif msg=="reprise" then S.Detour(nil);refresh()
+    elseif msg=="rapport" then refresh();print("SillageRoute · Rapport actualisé à "..date("%H:%M:%S"))
+    else print("SillageRoute · Glissez un en-tête pour déplacer les panneaux. /sillage lockposition, resetposition, vendeur, réparer, classe, métier, auberge, vol, composant <ID>, équipement, reprise, rapport, ignorer confirmer.") end
+end
+tracker:SetScript("OnEvent",function(_,event,a,b)
+    if event=="PLAYER_LOGIN" then
+        local _,race=UnitRace("player");local _,class=UnitClass("player")
+        if race~=S.route.profile.race or class~=S.route.profile.playerClass or UnitFactionGroup("player")~=S.route.profile.faction then
+            print("SillageRoute · Cette route demande un Orc chaman de la Horde.");return
+        end
+        SillageRouteCharacter=SillageRouteCharacter or {};S.Open(SillageRouteCharacter)
+        S.ObserveHistory();build();ready=true;refresh()
+    elseif ready then
+        if event=="QUEST_TURNED_IN" and type(a)=="number" then S.state.history[a]=true;S.Record(event,a)
+        elseif event=="QUEST_ACCEPTED" then S.Record(event,b or a)
+        elseif event=="PLAYER_LOGOUT" then stopMoving();refresh();return
+        elseif event=="DISPLAY_SIZE_CHANGED" or event=="UI_SCALE_CHANGED" then stopMoving();placeWindow();return end
+        dirty=true
+    end
+end)
+for _,event in ipairs({"PLAYER_LOGIN","PLAYER_ENTERING_WORLD","PLAYER_LOGOUT","QUEST_LOG_UPDATE","QUEST_ACCEPTED","QUEST_TURNED_IN","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED","SPELLS_CHANGED","TRADE_SKILL_LIST_UPDATE","PLAYER_LEVEL_UP","PLAYER_XP_UPDATE","ZONE_CHANGED_NEW_AREA","DISPLAY_SIZE_CHANGED","UI_SCALE_CHANGED"}) do
+    if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid(event) then tracker:RegisterEvent(event) end
+end
+tracker:SetScript("OnUpdate",function(_,dt)
+    if not ready then return end
+    elapsed=elapsed+dt
+    if elapsed<.25 then return end
+    elapsed=0
+    local g=S.route.groups[S.state.cursor]
+    if dirty or (g and g.type=="travel" and S.Arrived(g.objectives[1].point,S.Position())) then
+        dirty=false;refresh()
+    end
+    S.NavTick(GetTime())
+end)
+
