@@ -49,6 +49,9 @@ function methods:CreateLine()
     return f
 end
 function methods:SetTexture(path)self.texture=path end
+function methods:SetDrawLayer(layer,sublevel)self.drawLayer={layer,sublevel}end
+function methods:SetStartPoint(...)self.startPoint={...}end
+function methods:SetEndPoint(...)self.endPoint={...}end
 function methods:SetColorTexture(r,g,b,a)self.color={r,g,b,a} end
 function methods:SetVertexColor(r,g,b,a)self.vertexColor={r,g,b,a} end
 function methods:Show()self.shown=true end
@@ -181,6 +184,64 @@ function testRestoredWindow()
     assert(window.moving)
     handle.scripts.OnDragStop()
 end
+function testMinimap()
+    local function point(x,y,phase)
+        return {uiMapId=1411,frame="forever",x=x,y=y,phase=phase}
+    end
+    local center=point(45,50)
+    local objective={id="mini-788",questId=788,kind="objective",index=1,point=center,label="Objectif de recette"}
+    objective.spawns={point(44,51,"phase-incompatible"),point(70,50)}
+    for x=35,55 do objective.spawns[#objective.spawns+1]=point(x,53) end
+    -- Le bord horizontal passe par le centre, avec ses deux sommets hors du rayon.
+    objective.contour={{25,50},{65,50},{65,75},{25,75}}
+    ns.route.groups[1].objectives={objective}
+    pos=ns.World(center)
+    Minimap:SetSize(200,200)
+    C_Minimap={GetViewRadius=function()return 100 end}
+    active[788]={{text="Objectif de recette",finished=false,numFulfilled=0,numRequired=1}}
+    send("PLAYER_LOGIN");tick()
+
+    local function shown(handles)
+        local visible={}
+        for _,handle in ipairs(handles) do if handle.shown then visible[#visible+1]=handle end end
+        return visible
+    end
+    local function close(value,expected)
+        return math.abs(value-expected)<1e-6
+    end
+    local function pinAt(p,pins)
+        local world=ns.World(p)
+        local x,y=100+pos.y-world.y,-100+world.x-pos.x
+        for _,pin in ipairs(pins) do
+            local anchor=pin.anchors[1]
+            if close(anchor[4],x) and close(anchor[5],y) then return pin end
+        end
+    end
+    local pins=shown(Minimap.textures)
+    assert(#pins==22,"tous les repères projetés sont visibles, y compris au-delà de 16")
+    assert(not pinAt(objective.spawns[1],pins),"phase incompatible")
+    assert(not pinAt(objective.spawns[2],pins),"hors rayon")
+    local visited=assert(pinAt(center,pins))
+    assert(visited.texture:find("ring%.tga$") and visited.vertexColor[1]==.65,"repère visité")
+    local selected=assert(pinAt(point(45,53),pins))
+    assert(selected.texture:find("pin%.tga$") and selected.drawLayer[2]==2 and selected.vertexColor[1]==1,"repère sélectionné")
+    local outlines=shown(Minimap.lines)
+    assert(#outlines==1 and outlines[1].color[1]==.38,"un seul côté du contour traverse le rayon")
+    local a,b=outlines[1].startPoint,outlines[1].endPoint
+    assert(close(math.min(a[3],b[3]),0) and close(math.max(a[3],b[3]),200)
+        and close(a[4],-100) and close(b[4],-100),"côté découpé aux bords de la minimap")
+    assert(ns.arrow:IsShown())
+
+    SlashCmdList.WOWROAD("");tick()
+    assert(not ns.arrow:IsShown(),"la flèche reste masquée tant que le panneau est fermé")
+    assert(#shown(Minimap.textures)==22,"les repères restent visibles quand seul le panneau est masqué")
+    active[788]=nil
+    send("QUEST_TURNED_IN",788);tick()
+    assert(ns.state.cursor==2,"objectif terminé")
+    assert(#shown(Minimap.textures)==0 and #shown(Minimap.lines)==0,"retrait des repères terminés avec le panneau masqué")
+    assert(not ns.arrow:IsShown() and calls==0)
+end
+
 function testWorldQuests()
     send('PLAYER_LOGIN')
     local function p(x,y,frame) return {uiMapId=1411,frame=frame or 'era',x=x,y=y} end

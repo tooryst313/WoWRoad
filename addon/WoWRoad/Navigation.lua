@@ -198,7 +198,7 @@ local function draw(pos,goal,aimPoint,now)
     S.DrawWorldQuests(aimPoint)
 end
 
-function S.NavTick(now)
+function S.NavTick(now,showArrow)
     local aim=S.aim
     local pos=S.Position()
     local p=S.Waypoint(aim,pos,now)
@@ -255,10 +255,15 @@ function S.NavTick(now)
         end,{profile=S.faction,style="balanced",walkLevel=S.obs.level})
     end
     while points and index<#points and nearby(pos,{c=pos.c,x=points[index].x,y=points[index].y,z=points[index].z},following and 6 or 10) do index=index+1 end
-    local nextPoint=points and points[index] or goal
-    local facing=S.read(GetPlayerFacing) or 0
-    S.arrow.tex:SetRotation(atan2(nextPoint.y-pos.y,nextPoint.x-pos.x)-facing)
-    S.arrow.label:SetText((following and "Sentier Polestar" or (points and "Chemin" or "Direction estimée")).." · "..math.floor(distance(pos,goal)).." yd")
-    S.arrow:Show();draw(pos,goal,p,now)
+    if showArrow~=false then
+        local nextPoint=points and points[index] or goal
+        local facing=S.read(GetPlayerFacing) or 0
+        S.arrow.tex:SetRotation(atan2(nextPoint.y-pos.y,nextPoint.x-pos.x)-facing)
+        S.arrow.label:SetText((following and "Sentier Polestar" or (points and "Chemin" or "Direction estimée")).." · "..math.floor(distance(pos,goal)).." yd")
+        S.arrow:Show()
+    else
+        S.arrow:Hide()
+    end
+    draw(pos,goal,p,now)
 end
 

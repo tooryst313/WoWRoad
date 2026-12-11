@@ -178,6 +178,9 @@ def verify(package, module, route_json, report_path):
     vm.execute(b"testWorldQuests()")
 
     vm, ns = client(route=fixture)
+    vm.execute(b"testMinimap()")
+
+    vm, ns = client(route=fixture)
     vm.execute(b'''
         send("PLAYER_LOGIN")
         local ns=WoWRoadContext
