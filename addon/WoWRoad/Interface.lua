@@ -261,6 +261,6 @@ tracker:SetScript("OnUpdate",function(_,dt)
     if dirty or (g and g.type=="travel" and S.Arrived(g.objectives[1].point,S.Position())) then
         dirty=false;refresh()
     end
-    S.NavTick(GetTime())
+    if window:IsShown() then S.NavTick(GetTime()) end
 end)
 

@@ -64,7 +64,7 @@ local function professions(at)
     local result,complete,seen={},true,{}
     local function add(raw)
         local index=safe(raw)
-        if raw==nil then return end
+        if index==nil and not (issecretvalue and issecretvalue(raw)) then return end
         if type(index)~="number" then complete=false;return end
         local name,_,rank,cap,_,_,id=read(GetProfessionInfo,index)
         id=integer(id,1)
@@ -89,11 +89,11 @@ local function bags(at)
         if not count then complete=false end
         for slot=1,(count or 0) do
             local ok,row=pcall(info,bag,slot)
-            if not ok then complete=false
-            elseif row~=nil then
-                local readable=safe(row)
-                local id=readable and integer(safe(row.itemID),1)
-                local amount=readable and integer(safe(row.stackCount),1)
+            local readable=ok and safe(row)
+            if not ok or issecretvalue and issecretvalue(row) then complete=false
+            elseif readable~=nil then
+                local id=type(readable)=="table" and integer(safe(readable.itemID),1)
+                local amount=type(readable)=="table" and integer(safe(readable.stackCount),1)
                 if id and amount then result[#result+1]={itemId=id,count=amount,bag=bag,slot=slot}
                 else complete=false end
             end
@@ -137,8 +137,12 @@ local function equipment(at)
     local result,complete={},true
     for slot=1,19 do
         local ok,id=pcall(GetInventoryItemID,"player",slot)
-        if not ok or id~=nil and not integer(safe(id),1) then complete=false
-        elseif id then result[#result+1]={slot=slot,itemId=id,link=read(GetInventoryItemLink,"player",slot)} end
+        local item=ok and safe(id)
+        if not ok or issecretvalue and issecretvalue(id) then complete=false
+        elseif item then
+            if integer(item,1) then result[#result+1]={slot=slot,itemId=item,link=read(GetInventoryItemLink,"player",slot)}
+            else complete=false end
+        end
     end
     return section(at,complete and "ok" or "partial",result)
 end
@@ -197,6 +201,11 @@ function S.CaptureCharacter(final)
         recipes=recipes(at),
         money=section(at,copper and "ok" or "unavailable",copper and {copper=copper} or nil),
     }
+    if S.state and S.route then
+        local group=S.route.groups[S.state.cursor]
+        sections.wowroad=section(at,"ok",{routeId=S.route.id,revision=S.route.revision,
+            group=group and group.id,navDiagnostic=S.navDiagnostic})
+    end
     for _,key in ipairs({"professions","bags","spells","equipment"}) do
         local before=old[key]
         if sections[key].status~="ok" and before then
@@ -221,7 +230,13 @@ local ready,dirty,delay=false,false,0
 observer:SetScript("OnEvent",function(_,event,id)
     if event=="PLAYER_LOGIN" then ready=true;S.CaptureCharacter()
     elseif ready then
-        if event=="PLAYER_LOGOUT" then S.CaptureCharacter(true);return end
+        if event=="PLAYER_LOGOUT" then
+            if not S.CaptureCharacter(true) and type(WoWRoadCharacterReport)=="table" then
+                WoWRoadCharacterReport.finalizedAt=time()
+                WoWRoadCharacterReport.reason="session-end"
+            end
+            return
+        end
         if event=="QUEST_TURNED_IN" and integer(safe(id),1) then turnIns[id]={at=time()} end
         dirty=true
     end
