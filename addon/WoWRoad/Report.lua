@@ -10,7 +10,19 @@ local function section(at, status, data, reason)
     return {checkedAt=at, dataCapturedAt=data and at or nil, status=status, data=data, reason=reason}
 end
 
+local function lastComplete(previous, key, fallback)
+    if not previous then return end
+    if previous[key.."Status"]=="ok" then
+        return {data=previous[key],capturedAt=previous[key.."CapturedAt"]}
+    end
+    return previous[fallback]
+end
+
 local function journal(at, previous)
+    local savedTurnIns=previous and previous.observedTurnIns
+    if type(savedTurnIns)=="table" and savedTurnIns~=turnIns then
+        for id,turnIn in pairs(savedTurnIns) do turnIns[id]=turnIns[id] or turnIn end
+    end
     local log=C_QuestLog or {}
     local active,total,incomplete=S.Journal()
     local data={activeTotal=integer(total,0), activeCapacity=integer(read(log.GetMaxNumQuestsCanAccept),1),
@@ -33,27 +45,31 @@ local function journal(at, previous)
         data.activeCapturedAt=at
     end
     local ids=read(log.GetAllCompletedQuestIDs)
+    local previousCompleted=lastComplete(previous,"completed","lastCompleteCompleted")
     if type(ids)=="table" then
-        data.completed={}
-        local seen,complete={},true
+        local completed,seen,complete={},{},true
         for _,raw in ipairs(ids) do
             local id=integer(safe(raw),1)
             if not id then complete=false
-            elseif not seen[id] then seen[id]=true;data.completed[#data.completed+1]=id end
+            elseif not seen[id] then seen[id]=true;completed[#completed+1]=id end
         end
-        table.sort(data.completed)
-        data.completedStatus=complete and "ok" or "partial"
-        data.completedCapturedAt=at
-    end
-    for _,key in ipairs({"active","completed"}) do
-        if data[key.."Status"]~="ok" and previous then
-            local lastKey=key=="active" and "lastCompleteActive" or "lastCompleteCompleted"
-            data[lastKey]=previous[key.."Status"]=="ok" and {data=previous[key],capturedAt=previous[key.."CapturedAt"]}
-                or previous[lastKey]
+        if #completed==0 and previousCompleted and type(previousCompleted.data)=="table" and #previousCompleted.data>0 then
+            data.completedCause="empty-contradicts-previous"
+        else
+            if #completed==0 and next(turnIns) then
+                complete=false
+                data.completedCause="empty-after-observed-turn-in"
+            end
+            table.sort(completed)
+            data.completed=completed
+            data.completedStatus=complete and "ok" or "partial"
+            data.completedCapturedAt=at
         end
     end
+    if data.activeStatus~="ok" then data.lastCompleteActive=lastComplete(previous,"active","lastCompleteActive") end
+    if data.completedStatus~="ok" then data.lastCompleteCompleted=previousCompleted end
     local status=(data.activeStatus=="ok" and data.completedStatus=="ok") and "ok"
-        or ((active or ids or data.activeTotal) and "partial" or "unavailable")
+        or ((active or ids or data.activeTotal or next(turnIns)) and "partial" or "unavailable")
     return section(at,status,data)
 end
 
@@ -228,9 +244,13 @@ end
 local observer=CreateFrame("Frame")
 local ready,dirty,delay=false,false,0
 observer:SetScript("OnEvent",function(_,event,id)
-    if event=="PLAYER_LOGIN" then ready=true;S.CaptureCharacter()
+    if event=="PLAYER_LOGIN" then
+        ready=true
+        turnIns={}
+        S.CaptureCharacter()
     elseif ready then
         if event=="PLAYER_LOGOUT" then
+            ready,dirty,delay=false,false,0
             if not S.CaptureCharacter(true) and type(WoWRoadCharacterReport)=="table" then
                 WoWRoadCharacterReport.finalizedAt=time()
                 WoWRoadCharacterReport.reason="session-end"

@@ -91,9 +91,40 @@ def verify(package, module, route_json, report_path):
         assert(WoWRoadCharacterReport.finalizedAt and calls==0)
     """)
     assert ns[b"route"] is None and ns[b"state"] is None
+    value = report_to_lua(vm.globals().WoWRoadCharacterReport, module.lua_type)
+    saved_report = ("WoWRoadCharacterReport = " + lua(value) + "\n").encode()
     if report_path:
-        value = report_to_lua(vm.globals().WoWRoadCharacterReport, module.lua_type)
-        report_path.write_text("WoWRoadCharacterReport = " + lua(value) + "\n", encoding="utf-8")
+        report_path.write_bytes(saved_report)
+
+    reloaded, _ = client(empty=True)
+    reloaded.execute(saved_report)
+    reloaded.execute(b"""
+        t=5;send("PLAYER_LOGIN");send("PLAYER_ENTERING_WORLD",false,true);tick()
+        local quests=WoWRoadCharacterReport.sections.quests.data
+        assert(quests.observedTurnIns[788])
+        assert(quests.completedStatus=="unavailable" and quests.lastCompleteCompleted.data[1]==788)
+        history[788]=true
+        send("QUEST_TURNED_IN",789);send("PLAYER_LOGOUT");tick()
+        local report=WoWRoadCharacterReport
+        assert(report.finalizedAt and report.reason=="session-end")
+        assert(report.sections.quests.data.completed[1]==788)
+        assert(report.sections.quests.data.observedTurnIns[788] and report.sections.quests.data.observedTurnIns[789])
+    """)
+
+    other_character, _ = client(empty=True)
+    other_character.execute(saved_report)
+    other_character.execute(b"""
+        UnitGUID=function() return "Player-1-FB01" end
+        send("PLAYER_LOGIN");send("PLAYER_ENTERING_WORLD",true,false);tick()
+        local quests=WoWRoadCharacterReport.sections.quests.data
+        assert(next(quests.observedTurnIns)==nil and #quests.completed==0)
+        send("QUEST_TURNED_IN",790)
+        UnitGUID=function() return nil end
+        send("PLAYER_LOGOUT");tick()
+        local report=WoWRoadCharacterReport
+        assert(report.characterGuid=="Player-1-FB01" and report.finalizedAt)
+        assert(report.sections.quests.data.observedTurnIns[790])
+    """)
 
     vm, ns = client()
     if ns[b"route"] is not None:
