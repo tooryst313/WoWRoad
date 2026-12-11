@@ -90,7 +90,7 @@ local function drawObjectives(pos,project,segment,aimPoint,now)
         for _,objective in ipairs(group.objectives) do
             local row=S.rows[objective.id]
             local point=objective.point
-            if objective.kind=="objective" and point and row and not row.done and not row.locked
+            if S.IsSectorObjective(objective) and point and row and not row.done and not row.locked
                 and point.uiMapId==pos.map then
                 local geo=S.ObjectiveGeometry(objective)
                 local selectedKey=S.aim==objective and aimPoint and S.PointKey(aimPoint)
@@ -140,8 +140,7 @@ local function drawObjectives(pos,project,segment,aimPoint,now)
     end
 end
 local function draw(pos,goal,aimPoint,now)
-    local map=WorldMapFrame and WorldMapFrame:IsShown() and WorldMapFrame:GetMapID()
-    local canvas=map and WorldMapFrame.GetCanvas and WorldMapFrame:GetCanvas()
+    local map,canvas=S.WorldCanvas()
     local b=map and S.route.frames.forever[tostring(map)]
     local world,mini={},{}
     local w,h=Minimap:GetWidth(),Minimap:GetHeight()
@@ -195,13 +194,14 @@ local function draw(pos,goal,aimPoint,now)
     end
     paint(worldLines,canvas,world);paint(miniLines,Minimap,mini)
     drawObjectives(pos,miniPoint,miniSegment,aimPoint,now)
-    S.DrawWorldQuests(aimPoint)
 end
 
 function S.NavTick(now,showArrow)
     local aim=S.aim
     local pos=S.Position()
     local p=S.Waypoint(aim,pos,now)
+    -- La carte reste disponible même si la minimap ou le routeur sont indisponibles.
+    S.DrawWorldQuests(p)
     local goal=p and S.World(p)
     local key=p and aim.id..":"..S.PointKey(p)
     local engine=WoWRoad_NavEngine

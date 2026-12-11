@@ -58,10 +58,17 @@ function S.Quest(id,active)
     local on=active or read(log.IsOnQuest,id)
     local q={active=on,turned=read(log.IsQuestFlaggedCompleted,id)}
     if on then
-        q.ready=read(log.ReadyForTurnIn or log.IsComplete,id)
+        local ready,complete=read(log.ReadyForTurnIn,id),read(log.IsComplete,id)
+        if ready==true or complete==true then q.ready=true
+        elseif ready==false or complete==false then q.ready=false end
         local raw=read(log.GetQuestObjectives,id)
         q.objectivesPartial=type(raw)~="table"
         if not q.objectivesPartial then
+            local expected=read(log.GetNumQuestObjectives,id)
+            if type(expected)=="number" and expected~=#raw then
+                q.objectivesPartial=true
+                return q
+            end
             q.rows={}
             for i,row in ipairs(raw) do
                 local text,finished

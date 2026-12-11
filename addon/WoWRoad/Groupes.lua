@@ -4,13 +4,18 @@ S.Nav = {danger={}}
 function S.Log(message) S.navDiagnostic=message end
 WoWRoadContext = S
 if type(route)~="table" or route.schema~="wowroad.route/1" then return end
-local byId = {}
+local byId,questTitles = {},{}
 for _, g in ipairs(route.groups) do
     for _, list in ipairs({g.objectives, g.craft, g.optionalAccepts or {}}) do
-        for _, o in ipairs(list) do byId[o.id] = o end
+        for _, o in ipairs(list) do
+            byId[o.id] = o
+            if o.questId and (o.kind=="accept" or o.kind=="turnin") and not o.itemRef then
+                questTitles[o.questId]=o.label:gsub("^Prends? ",""):gsub("^Prendre ",""):gsub("^Rends? ",""):gsub("^Rendre ",""):gsub(" — .*$","")
+            end
+        end
     end
 end
-S.byId = byId
+S.byId,S.questTitles = byId,questTitles
 
 function S.BookEligible(obs,skill,cap,minLevel)
     if not obs.level or obs.level<minLevel then return false,"niveau "..minLevel.." requis" end
@@ -30,6 +35,14 @@ function S.Open(character)
     }
     S.state = character.routes[key]
     S.state.products = S.state.products or {}
+end
+
+function S.Restart()
+    local st=S.state
+    st.cursor,st.selected,st.detour=1,nil,nil
+    st.groups,st.manual,st.pending,st.products={},{},{},{}
+    S.ResetWaypoints()
+    S.Record("reprise",1)
 end
 
 function S.Pending(o) return S.state.pending[o.id] end
@@ -162,7 +175,7 @@ function S.Refresh(obs)
         end
     end
     local function usable(o)
-        if not o or not o.point then return false end
+        if not o or not S.Destination(o) then return false end
         local row=S.rows[o.id]
         if row then return not row.done and not row.locked end
         return st.craft and S.Pending(o) and not S.Evaluate(o,obs)

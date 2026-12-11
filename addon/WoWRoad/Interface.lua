@@ -119,7 +119,7 @@ local function rows(f,list,craft)
             if locked or done or (craft and not S.state.craft) then return end
             if mouse=="RightButton" and (o.kind=="manual" or done==nil) then
                 S.state.manual[o.id]=true;S.Record("confirmation",o.id)
-            elseif mouse=="LeftButton" and o.point then
+            elseif mouse=="LeftButton" and S.Destination(o) then
                 if craft then S.Detour({id=o.id,label=o.label,point=o.point,craft=true})
                 else S.state.selected=o.id;S.ResetWaypoints(o.id) end
             end
@@ -180,6 +180,13 @@ local function build()
     routeBox.bags:SetPoint("BOTTOMRIGHT",-12,14)
     routeBox.action=button(routeBox,"Vendeur",function() service("vendor") end)
     routeBox.action:SetPoint("BOTTOMLEFT",12,8);routeBox.action:SetSize(144,22)
+    routeBox.map=button(routeBox,"Carte",function()
+        local p=S.Destination(S.aim)
+        local open=C_Map and C_Map.OpenWorldMap or OpenWorldMap
+        if not p then print("WoWRoad · Aucun repère de destination disponible.")
+        elseif open and not InCombatLockdown() then open(p.uiMapId) end
+    end)
+    routeBox.map:SetPoint("LEFT",routeBox.action,"RIGHT",6,0);routeBox.map:SetSize(60,22)
     craftBox.action=button(craftBox,"En attente",function() showPending=not showPending;S.Paint() end)
     craftBox.action:SetPoint("BOTTOMLEFT",12,8);craftBox.action:SetSize(128,22)
     local arrow=CreateFrame("Frame",nil,UIParent);S.arrow=arrow
@@ -199,6 +206,20 @@ SlashCmdList.WOWROAD=function(msg)
     if not ready then print("WoWRoad · Chargez une route compatible pour afficher le guidage.");return end
     if msg=="" then
         if window:IsShown() then window:Hide();S.arrow:Hide() else window:Show();refresh() end
+    elseif msg=="etat" then
+        local _,build=S.read(GetBuildInfo)
+        local id,canvas=S.WorldCanvas()
+        local point=S.Destination(S.aim)
+        print("WoWRoad · build "..tostring(build).." · "..S.route.name.." r"..S.route.revision..
+            " · groupe "..S.state.cursor.." · destination "..(point and point.uiMapId or "—")..
+            " · carte "..(canvas and id or "fermée ou indisponible"))
+        if S.navDiagnostic then print("WoWRoad · "..S.navDiagnostic) end
+    elseif msg=="zone" then
+        local o=S.aim
+        print("WoWRoad · "..(o and o.label or "—").." · contour "..(o and o.contour and #o.contour or 0).." sommets")
+    elseif msg=="repartir" then
+        print("WoWRoad · /wowroad repartir confirmer pour réinitialiser cette route sur ce personnage.")
+    elseif msg=="repartir confirmer" then S.Restart();refresh()
     elseif msg=="lockposition" then
         stopMoving()
         position.locked=not position.locked
@@ -223,7 +244,7 @@ SlashCmdList.WOWROAD=function(msg)
     elseif msg=="vol" then service("flightmaster")
     elseif msg=="auberge" then service("innkeeper")
     elseif msg=="reprise" then S.Detour(nil);refresh()
-    else print("WoWRoad · Glissez un en-tête pour déplacer les panneaux. /wowroad lockposition, resetposition, vendeur, réparer, classe, métier, auberge, vol, composant <ID>, équipement, reprise, rapport, ignorer confirmer.") end
+    else print("WoWRoad · Glissez un en-tête pour déplacer les panneaux. /wowroad etat, zone, repartir, lockposition, resetposition, vendeur, réparer, classe, métier, auberge, vol, composant <ID>, équipement, reprise, rapport, ignorer confirmer.") end
 end
 tracker:SetScript("OnEvent",function(_,event,a,b)
     if event=="PLAYER_LOGIN" then

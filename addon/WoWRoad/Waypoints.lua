@@ -63,11 +63,44 @@ function S.SpawnRecentlyVisited(candidate,now)
     return candidate.visitedAt and now-candidate.visitedAt<VISIT_MEMORY
 end
 
+-- Un repère natif désigne la quête, jamais une preuve de réalisation.
+-- Ne le consulter que si la route ne fournit aucune position.
+function S.Destination(o)
+    if not o or o.point then return o and o.point end
+    if not o.questId or (o.kind~="manual" and o.kind~="objective") then return end
+    local q=S.obs and S.obs.quests[o.questId]
+    if not q or not q.active or q.ready then return end
+    local log=C_QuestLog or {}
+    local function point(map,x,y)
+        if type(map)=="number" and S.route.frames.forever[tostring(map)]
+            and type(x)=="number" and x>=0 and x<=1 and type(y)=="number" and y>=0 and y<=1
+            and (x>0 or y>0) then
+            return {uiMapId=map,x=x*100,y=y*100,frame="forever",source="C_QuestLog"}
+        end
+    end
+    local nextPoint=point(S.read(log.GetNextWaypoint,o.questId))
+    if nextPoint then return nextPoint end
+    local map=S.read(C_Map and C_Map.GetBestMapForUnit,"player")
+    local pois=map and S.read(log.GetQuestsOnMap,map)
+    if type(pois)=="table" then
+        for _,p in ipairs(pois) do
+            if S.readable(p.questID)==o.questId and S.readable(p.isQuestStart)==false and S.readable(p.inProgress)==true then
+                local result=point(map,S.readable(p.x),S.readable(p.y))
+                if result then return result end
+            end
+        end
+    end
+end
+
+function S.IsSectorObjective(o)
+    return o.kind=="objective" or (o.kind=="manual" and o.questId and o.spawns)
+end
+
 function S.Waypoint(aim,pos,now)
-    if not aim or not aim.point then return nil end
+    if not aim or not aim.point then return S.Destination(aim) end
     -- Destination éditoriale conservée pour l'entrée de carte, les sentiers,
     -- et les intérieurs sans altitude. Aucun nouveau choix à l'aveugle.
-    if not pos or pos.map~=aim.point.uiMapId or aim.path or aim.kind~="objective"
+    if not pos or pos.map~=aim.point.uiMapId or aim.path or not S.IsSectorObjective(aim)
         or (IsIndoors and IsIndoors() and not aim.point.z) then return aim.point end
     local obj=cache(aim)
     local chosen=obj.chosen
@@ -116,6 +149,7 @@ function S.RefuseWaypoint(aim,p,now)
 end
 
 function S.ResetWaypoints(id)
+    if not id then current=nil;state=nil;return end
     if current then
         for aim in pairs(current) do if aim.id==id then current[aim]=nil end end
     end

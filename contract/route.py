@@ -57,7 +57,7 @@ def location(row, frames, kind):
         need(kind == "arrive" and len(path) >= 2 and row.get("point") == path[-1],
              "La destination doit terminer le sentier orienté.")
     if "spawns" in row:
-        need(kind == "objective" and isinstance(row["spawns"], list), "Spawns invalides.")
+        need((kind == "objective" or kind == "manual" and integer(row.get("questId"))) and isinstance(row["spawns"], list), "Spawns invalides.")
         for position in row["spawns"]:
             point(position, frames, spawn=True)
     if "contour" in row:

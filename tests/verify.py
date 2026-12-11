@@ -47,6 +47,15 @@ def verify(package, module, route_json, report_path):
     members = set(package.namelist())
     assert {name.split("/")[0] for name in members} == FOLDERS
     assert package.testzip() is None
+    for name in ("arrow", "ring", "pin", "disc-16", "qol-upgrade"):
+        data = package.read("WoWRoad/Media/" + name + ".tga")
+        assert len(data) > 18 and data[16] == 32
+    for folder in FOLDERS:
+        metadata = package.read(f"{folder}/{folder}.toc")
+        assert b"## Interface: 16001" in metadata
+        if folder != "WoWRoad":
+            parent = b"WoWRoad" if folder == "WoWRoad_Nav" else b"WoWRoad_Nav"
+            assert b"## LoadOnDemand: 1" in metadata and b"## Dependencies: " + parent in metadata.splitlines()
     toc = package.read("WoWRoad/WoWRoad.toc")
     assert b"## X-Route-Schema: wowroad.route/1" in toc and b"WoWRoadCharacterReport" in toc
     assert all(not BANNED.search(package.read(name)) for name in members if name.endswith(".lua")), [
@@ -177,8 +186,23 @@ def verify(package, module, route_json, report_path):
     vm, ns = client(route=fixture)
     vm.execute(b"testWorldQuests()")
 
-    vm, ns = client(route=fixture)
-    vm.execute(b"testMinimap()")
+    for scenario in ("testMinimap", "testGeography", "testFlexibleNavigation", "testFlexibleTrace"):
+        vm, ns = client(route=fixture)
+        vm.execute((scenario + "()").encode())
+
+    mulgore = {"c":1, "left":2479.167, "right":-3675, "top":266.666, "bottom":-3835.416}
+    site = {"uiMapId":1412, "frame":"forever", "x":42.1, "y":86.58, "source":"Test"}
+    steps = [
+        {"id":"a1-q750-0", "kind":"objective", "questId":750, "index":1, "label":"Peau", "point":site},
+        {"id":"a2-q750", "kind":"turnin", "questId":750, "label":"Rends La chasse continue — PNJ."},
+        {"id":"a3-q755-0", "kind":"manual", "questId":755, "label":"Rencontre"},
+    ]
+    lifecycle = {**fixture, "frames":{"era":{}, "forever":{"1412":mulgore}},
+        "services":[{"point":site,"kind":k,"name":k} for k in ("vendor","métier")],
+        "groups":[{"id":"g"+str(i),"type":"sector","name":"Test","instruction":"","objectives":[step],"craft":[]}
+                  for i,step in enumerate(steps)]}
+    vm, ns = client(route=lifecycle)
+    vm.execute(b"testMapLifecycle()")
 
     vm, ns = client(route=fixture)
     vm.execute(b'''
@@ -238,6 +262,7 @@ def verify(package, module, route_json, report_path):
             UnitFactionGroup=function() return recipeFaction end
             send("PLAYER_LOGIN");tick()
             assert(WoWRoadContext.state and WoWRoadCharacterReport)
+            testPublishedMap()
             assert(WoWRoadContext.route.schema=="wowroad.route/1" and calls==0)
         """)
 
