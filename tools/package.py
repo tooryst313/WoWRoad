@@ -17,6 +17,7 @@ PASSIVE = (
     "addon/Polestar/Gear/Weights.lua", "addon/Polestar/Gear/SpecData.lua", "addon/Polestar/Gear/Gear.lua",
     "addon/Polestar/QoL/Rewards.lua",
 )
+GEAR_NOTICE = "addon/Polestar/Gear/LICENSE-DATA.txt"
 ART = ("Nav/arrow.tga", "Nav/arrow-facet.tga", "Nav/pin.tga", "Nav/ring.tga",
        "UI/qol-upgrade.tga", "UI/disc-16.tga")
 LOCAL = ("addon/WoWRoad", "contract", "LICENSE", "LICENSE-EXCEPTION.md", "NOTICE.md", "VERSION")
@@ -61,7 +62,7 @@ def assemble(polestar, output, example=None, empty=False):
     revision = git(ROOT, "rev-parse", "HEAD").decode().strip()
     local = tracked(ROOT, revision, LOCAL)
     upstream = tracked(polestar, POLESTAR, [
-        "THIRD_PARTY.md", *(f"addon/{name}" for name in NAV), *PASSIVE,
+        "THIRD_PARTY.md", GEAR_NOTICE, *(f"addon/{name}" for name in NAV), *PASSIVE,
         *(f"addon/Polestar/Media/{name}" for name in ART),
     ])
     files = {path.removeprefix("addon/"): data for path, data in local.items() if path.startswith("addon/WoWRoad/")}
@@ -73,6 +74,7 @@ def assemble(polestar, output, example=None, empty=False):
     for name in ("LICENSE", "LICENSE-EXCEPTION.md", "NOTICE.md"):
         files[f"WoWRoad/{name}"] = local[name]
     files["WoWRoad/THIRD_PARTY-POLESTAR.md"] = upstream["THIRD_PARTY.md"]
+    files["WoWRoad/LICENSE-GEAR-DATA.txt"] = upstream[GEAR_NOTICE]
     files["WoWRoad/SOURCE.txt"] = f"WoWRoad {revision}\nPolestar {POLESTAR}\n".encode()
 
     for name, raw in upstream.items():

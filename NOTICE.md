@@ -6,4 +6,6 @@ Le paquet épingle Polestar au commit `5c8ae36b4b91d464b1492b80314ba8ea98f2e59f`
 
 Les crédits de navigation incluent Cillian Berragan et Leffe. Les cartes dérivées publiques épinglées viennent des modules Polestar Nav et portent leur licence déclarée. Les cartes brutes et données privées ne font pas partie des entrées. Les noms et marques du jeu appartiennent à leurs titulaires.
 
+Les pondérations dérivées de wowsims dans `SpecData.lua` sont sous licence MIT. Le paquet fournit le texte et l’attribution d’origine dans `LICENSE-GEAR-DATA.txt`.
+
 [Source Polestar épinglée](https://github.com/Polestar-Guides/polestar/tree/5c8ae36b4b91d464b1492b80314ba8ea98f2e59f) · [Crédits Nav](https://github.com/Polestar-Guides/polestar/blob/5c8ae36b4b91d464b1492b80314ba8ea98f2e59f/addon/Polestar_Nav/CREDITS.md)
