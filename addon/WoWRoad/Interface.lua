@@ -65,7 +65,7 @@ local function addDragHandle(panel,rightInset)
 end
 local function refresh()
     local obs=S.Sample()
-    S.Refresh(obs);S.Report(obs);S.Paint()
+    S.Refresh(obs);S.Paint()
 end
 local function row(f,i,y,text,color,click)
     local b=f.buttons[i]
@@ -86,7 +86,7 @@ local function service(kind)
     if S.state.detour then S.Detour(nil)
     else
         local v=S.Near(kind)
-        if not v then print("SillageRoute · Service sans position connue.") return end
+        if not v then print("WoWRoad · Service sans position connue.") return end
         S.Detour(v)
     end
     refresh()
@@ -158,8 +158,8 @@ function S.Paint()
     rows(craftBox,list,true)
 end
 local function build()
-    SillageRouteCharacter.window=SillageRouteCharacter.window or {}
-    position=SillageRouteCharacter.window
+    WoWRoadCharacter.window=WoWRoadCharacter.window or {}
+    position=WoWRoadCharacter.window
     window=CreateFrame("Frame",nil,UIParent)
     window:SetSize(panelWidth,windowHeight)
     window:SetMovable(true)
@@ -167,7 +167,6 @@ local function build()
     window:SetScript("OnHide",stopMoving)
     placeWindow()
     routeBox=box(routeHeight,window,0);craftBox=box(craftHeight,routeBox,-gap)
-    S.StartGearAdvice()
     addDragHandle(routeBox,0)
     addDragHandle(craftBox,38)
     craftBox.title:SetText("Craft");craftCheck=CreateFrame("CheckButton",nil,craftBox,"UICheckButtonTemplate")
@@ -186,17 +185,24 @@ local function build()
     local arrow=CreateFrame("Frame",nil,UIParent);S.arrow=arrow
     arrow:SetSize(44,44);arrow:SetPoint("TOP",0,-95)
     arrow.tex=arrow:CreateTexture(nil,"ARTWORK");arrow.tex:SetAllPoints()
-    arrow.tex:SetTexture("Interface\\AddOns\\SillageRoute\\Media\\arrow");arrow.tex:SetVertexColor(1,.82,.25)
+    arrow.tex:SetTexture("Interface\\AddOns\\WoWRoad\\Media\\arrow");arrow.tex:SetVertexColor(1,.82,.25)
     arrow.label=arrow:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall");arrow.label:SetPoint("TOP",arrow,"BOTTOM");arrow:Hide()
 end
 
-SLASH_SILLAGEROUTE1="/sillage"
-SlashCmdList.SILLAGEROUTE=function(msg)
-    if not ready then return end
-    if msg=="lockposition" then
+SLASH_WOWROAD1="/wowroad"
+SlashCmdList.WOWROAD=function(msg)
+    if msg=="rapport" then
+        local report=S.CaptureCharacter()
+        print(report and "WoWRoad · Rapport actualisé à "..date("%H:%M:%S") or "WoWRoad · Personnage indisponible.")
+        return
+    end
+    if not ready then print("WoWRoad · Chargez une route compatible pour afficher le guidage.");return end
+    if msg=="" then
+        if window:IsShown() then window:Hide();S.arrow:Hide() else window:Show();refresh() end
+    elseif msg=="lockposition" then
         stopMoving()
         position.locked=not position.locked
-        print(position.locked and "SillageRoute · Position verrouillée." or "SillageRoute · Position déverrouillée.")
+        print(position.locked and "WoWRoad · Position verrouillée." or "WoWRoad · Position déverrouillée.")
     elseif msg=="resetposition" then
         stopMoving()
         position.right,position.top=nil,nil
@@ -212,21 +218,28 @@ SlashCmdList.SILLAGEROUTE=function(msg)
         if S.state.craft then
             local v=S.Near("item:"..id)
             if v then v.craft=true;S.Detour(v);refresh()
-            else print("SillageRoute · Aucun vendeur documenté pour #"..id..". Consultez les stocks de Craft.") end
-        else print("SillageRoute · Activez Craft pour ce détour.") end
+            else print("WoWRoad · Aucun vendeur documenté pour #"..id..". Consultez les stocks de Craft.") end
+        else print("WoWRoad · Activez Craft pour ce détour.") end
     elseif msg=="vol" then service("flightmaster")
     elseif msg=="auberge" then service("innkeeper")
     elseif msg=="reprise" then S.Detour(nil);refresh()
-    elseif msg=="rapport" then refresh();print("SillageRoute · Rapport actualisé à "..date("%H:%M:%S"))
-    else print("SillageRoute · Glissez un en-tête pour déplacer les panneaux. /sillage lockposition, resetposition, vendeur, réparer, classe, métier, auberge, vol, composant <ID>, équipement, reprise, rapport, ignorer confirmer.") end
+    else print("WoWRoad · Glissez un en-tête pour déplacer les panneaux. /wowroad lockposition, resetposition, vendeur, réparer, classe, métier, auberge, vol, composant <ID>, équipement, reprise, rapport, ignorer confirmer.") end
 end
 tracker:SetScript("OnEvent",function(_,event,a,b)
     if event=="PLAYER_LOGIN" then
-        local _,race=UnitRace("player");local _,class=UnitClass("player")
-        if race~=S.route.profile.race or class~=S.route.profile.playerClass or UnitFactionGroup("player")~=S.route.profile.faction then
-            print("SillageRoute · Cette route demande un Orc chaman de la Horde.");return
+        S.StartGearAdvice()
+        if not S.Open then return end
+        local _,race=S.read(UnitRace,"player")
+        local _,class=S.read(UnitClass,"player")
+        local faction=S.read(UnitFactionGroup,"player")
+        S.faction=faction
+        if race=="Skyborne" and faction then race="Skyborne"..faction end
+        local profile=S.route.profile
+        if (profile.race and race~=profile.race) or (profile.playerClass and class~=profile.playerClass)
+            or (profile.faction and faction~=profile.faction) then
+            print("WoWRoad · La route active demande un autre profil de personnage.");return
         end
-        SillageRouteCharacter=SillageRouteCharacter or {};S.Open(SillageRouteCharacter)
+        WoWRoadCharacter=WoWRoadCharacter or {};S.Open(WoWRoadCharacter)
         S.ObserveHistory();build();ready=true;refresh()
     elseif ready then
         if event=="QUEST_TURNED_IN" and type(a)=="number" then S.state.history[a]=true;S.Record(event,a)

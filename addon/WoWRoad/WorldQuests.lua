@@ -11,7 +11,7 @@ end
 local function tooltip(f)
     if not GameTooltip or not f.entry then return end
     GameTooltip:SetOwner(f,"ANCHOR_RIGHT")
-    GameTooltip:SetText("SillageRoute",.38,.83,1)
+    GameTooltip:SetText("WoWRoad",.38,.83,1)
     for _,q in ipairs(f.entry.quests) do
         GameTooltip:AddLine(q.title,1,.85,.4,true)
         for _,line in ipairs(q.lines) do GameTooltip:AddLine(line,1,1,1,true) end
@@ -22,10 +22,10 @@ local function frame(parent)
     local f=CreateFrame("Frame")
     f:SetParent(parent)
     local bg=f:CreateTexture(nil,"ARTWORK")
-    bg:SetTexture("Interface\\AddOns\\SillageRoute\\Media\\disc-16.tga")
+    bg:SetTexture("Interface\\AddOns\\WoWRoad\\Media\\disc-16.tga")
     bg:SetAllPoints();bg:SetVertexColor(.06,.22,.35,1)
     f.ring=f:CreateTexture(nil,"OVERLAY")
-    f.ring:SetTexture("Interface\\AddOns\\SillageRoute\\Media\\ring.tga")
+    f.ring:SetTexture("Interface\\AddOns\\WoWRoad\\Media\\ring.tga")
     f.ring:SetAllPoints()
     f.letter=f:CreateFontString(nil,"OVERLAY","GameFontNormalSmall")
     f.letter:SetPoint("CENTER",f,"CENTER",0,0)

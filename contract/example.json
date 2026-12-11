@@ -1,0 +1,28 @@
+{
+  "schema": "wowroad.route/1",
+  "id": "exemple-manuel",
+  "revision": 1,
+  "name": "Exemple de route",
+  "profile": {},
+  "frames": {
+    "era": {},
+    "forever": {}
+  },
+  "services": [],
+  "groups": [
+    {
+      "id": "depart",
+      "type": "camp",
+      "name": "Départ",
+      "instruction": "Consultez le panneau de route.",
+      "objectives": [
+        {
+          "id": "lire",
+          "kind": "manual",
+          "label": "Confirmer la lecture du premier groupe"
+        }
+      ],
+      "craft": []
+    }
+  ]
+}

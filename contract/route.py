@@ -1,0 +1,173 @@
+"""Validation and Lua 5.1 serialization for WoWRoad routes (GPL-3.0-only)."""
+
+import argparse
+import json
+import math
+import re
+from pathlib import Path
+
+SCHEMA = "wowroad.route/1"
+ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
+NORMAL = {"manual", "level", "accept", "objective", "turnin", "arrive"}
+CRAFT = {"item", "skill", "product", "manual", "book", "recipe"}
+
+
+def need(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def integer(value, minimum=1, maximum=2**53-1):
+    return type(value) is int and minimum <= value <= maximum
+
+
+def text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def identifier(value):
+    return isinstance(value, str) and ID.fullmatch(value)
+
+
+def point(value, frames, *, spawn=False):
+    need(isinstance(value, dict), "Point attendu.")
+    frame = value.get("frame") if spawn else value.get("frame", "era")
+    map_id = value.get("uiMapId")
+    need(isinstance(frame, str) and frame in frames and integer(map_id) and
+         text(value.get("source")) and
+         all(number(value.get(axis)) and 0 <= value[axis] <= 100 for axis in ("x", "y")) and
+         (value.get("z") is None or number(value["z"])), "Coordonnées ou référentiel invalides.")
+    need(spawn or str(map_id) in frames[frame], f"Carte {map_id} absente du référentiel {frame}.")
+
+
+def location(row, frames, kind):
+    alternatives, path = row.get("alternatives", []), row.get("path", [])
+    need(isinstance(alternatives, list) and isinstance(path, list), "Liste de repères attendue.")
+    if "point" in row:
+        point(row["point"], frames)
+    for position in alternatives + path:
+        point(position, frames)
+    if "point" not in row:
+        need(kind != "arrive", "Arrivée sans repère.")
+    if path:
+        need(kind == "arrive" and len(path) >= 2 and row.get("point") == path[-1],
+             "La destination doit terminer le sentier orienté.")
+    if "spawns" in row:
+        need(kind == "objective" and isinstance(row["spawns"], list), "Spawns invalides.")
+        for position in row["spawns"]:
+            point(position, frames, spawn=True)
+    if "contour" in row:
+        contour = row["contour"]
+        need(isinstance(contour, list) and "point" in row and all(
+            isinstance(pair, list) and len(pair) == 2 and all(number(x) and 0 <= x <= 100 for x in pair)
+            for pair in contour
+        ), "Contour invalide.")
+
+
+def action(row, kinds, seen, prior, frames):
+    need(isinstance(row, dict), "Action attendue.")
+    key, kind = row.get("id"), row.get("kind")
+    need(identifier(key) and key not in seen and text(row.get("label")), f"Identité d’action invalide ou répétée : {key}.")
+    need(isinstance(kind, str) and kind in kinds, f"{key} — type d’action invalide.")
+    requires = row.get("requires", [])
+    need(isinstance(requires, list) and all(isinstance(dep, str) and dep in prior for dep in requires),
+         f"{key} — dépendance manquante ou placée après cette action.")
+    if kind in {"accept", "objective", "turnin"}:
+        need(integer(row.get("questId")), f"{key} — identifiant de quête invalide.")
+    if kind == "accept":
+        need(integer(row.get("minLevel"), 0, 60), f"{key} — niveau minimal invalide.")
+    if kind == "objective":
+        need(integer(row.get("index")), f"{key} — indice natif invalide.")
+    if kind == "level":
+        need(integer(row.get("quantity"), 1, 60), f"{key} — niveau invalide.")
+    if kind in {"item", "product", "book", "recipe"}:
+        need(integer(row.get("item")), f"{key} — objet métier invalide.")
+    if kind in {"product", "recipe"}:
+        need(integer(row.get("recipe")), f"{key} — recette invalide.")
+    if kind in {"item", "product", "skill"}:
+        need(integer(row.get("quantity")), f"{key} — quantité invalide.")
+    if kind in {"book", "skill"} or row.get("minSkill") is not None:
+        need(integer(row.get("skill")), f"{key} — compétence invalide.")
+    if kind == "book":
+        need(integer(row.get("cap")) and integer(row.get("minLevel"), 0, 60), f"{key} — seuil du livre invalide.")
+    if kind == "product" or kind == "item" and row.get("recipe") is not None:
+        materials = row.get("materials")
+        need(isinstance(materials, list) and all(isinstance(m, dict) and integer(m.get("item")) and
+             integer(m.get("quantity")) for m in materials), f"{key} — composants invalides.")
+    location(row, frames, kind)
+    seen.add(key)
+
+
+def validate(route):
+    need(isinstance(route, dict) and route.get("schema") == SCHEMA and identifier(route.get("id")) and
+         text(route.get("name")) and integer(route.get("revision")), "Enveloppe de route WoWRoad invalide.")
+    profile, frames, services, groups = (route.get(key) for key in ("profile", "frames", "services", "groups"))
+    need(isinstance(profile, dict), "Profil de route attendu.")
+    for key in ("race", "playerClass", "faction"):
+        need(key not in profile or text(profile[key]), "Restriction de profil invalide.")
+    need(isinstance(frames, dict) and all(isinstance(x, dict) for x in frames.values()) and
+         {"era", "forever"} <= frames.keys(), "Référentiels Era et Forever requis.")
+    need(isinstance(groups, list) and groups, "La route doit contenir au moins un groupe.")
+    need(isinstance(services, list), "Liste de services attendue.")
+    for service in services:
+        need(isinstance(service, dict) and text(service.get("kind")) and text(service.get("name")),
+             "Service invalide.")
+        point(service.get("point"), frames)
+
+    seen, prior = set(), set()
+    for group in groups:
+        need(isinstance(group, dict), "Groupe attendu.")
+        group_id = group.get("id")
+        need(identifier(group_id) and group_id not in seen and group.get("type") in ("camp", "sector", "travel"),
+             f"Groupe invalide ou répété : {group_id}.")
+        need(text(group.get("name")) and isinstance(group.get("instruction"), str), f"{group_id} — texte du groupe invalide.")
+        if "point" in group:
+            point(group["point"], frames)
+        seen.add(group_id)
+        objectives, craft, optional = (group.get("objectives"), group.get("craft"), group.get("optionalAccepts", []))
+        need(isinstance(objectives, list) and objectives and isinstance(craft, list) and isinstance(optional, list),
+             f"{group_id} — listes d’actions invalides.")
+        if group["type"] == "travel":
+            need(isinstance(objectives[0], dict) and objectives[0].get("kind") == "arrive",
+                 f"{group_id} — le trajet doit commencer par une arrivée.")
+        for row in objectives:
+            need(isinstance(row, dict) and not row.get("optional"), "Ligne bloquante facultative.")
+            action(row, NORMAL, seen, prior, frames)
+            prior.add(row["id"])
+        for row in craft:
+            action(row, CRAFT, seen, prior, frames)
+        for row in optional:
+            action(row, {"accept"}, seen, prior, frames)
+
+
+def lua(value):
+    if isinstance(value, dict):
+        return "{" + ",".join("[" + lua(k) + "]=" + lua(v) for k, v in value.items()) + "}"
+    if isinstance(value, list):
+        return "{" + ",".join(map(lua, value)) + "}"
+    if isinstance(value, str):
+        return '"' + "".join(("\\%03d" % ord(c) if ord(c) < 32 or c in '"\\' else c) for c in value) + '"'
+    if value is None:
+        return "nil"
+    if type(value) is bool:
+        return str(value).lower()
+    need(number(value) and (type(value) is not int or abs(value) <= 2**53-1), "Nombre Lua hors limites.")
+    return repr(value)
+
+
+def render(route):
+    validate(route)
+    return ("local _, ns = ...\nns.route = " + lua(route) + "\n").encode()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("route", type=Path)
+    parser.add_argument("--out", required=True, type=Path)
+    args = parser.parse_args()
+    with args.out.open("xb") as output:
+        output.write(render(json.loads(args.route.read_bytes())))

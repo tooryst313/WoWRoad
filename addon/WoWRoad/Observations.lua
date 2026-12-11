@@ -4,12 +4,13 @@ local function safe(v)
 end
 local function read(fn,...)
     if type(fn)~="function" then return nil end
-    local ok,a,b,c,d=pcall(fn,...)
-    if ok then return safe(a),safe(b),safe(c),safe(d) end
+    local ok,a,b,c,d,e,f,g,h=pcall(fn,...)
+    if ok then return safe(a),safe(b),safe(c),safe(d),safe(e),safe(f),safe(g),safe(h) end
 end
 S.read=read
+S.readable=safe
 local quests,items,skills,recipes={},{},{},{}
-for _,o in pairs(S.byId) do
+for _,o in pairs(S.byId or {}) do
     if o.questId then quests[o.questId]=true end
     if o.item then items[o.item]=true end
     if o.tool then items[o.tool]=true end
@@ -31,18 +32,58 @@ function S.Position()
     end
 end
 
+function S.Journal()
+    local log=C_QuestLog or {}
+    local count,total=read(log.GetNumQuestLogEntries)
+    if type(count)~="number" or count<0 then return nil,total end
+    local active={}
+    local partial=false
+    for i=1,count do
+        local row=read(log.GetInfo,i)
+        if not row then partial=true
+        elseif safe(row.isHeader)~=true then
+            local id=safe(row.questID)
+            if type(id)=="number" and id>0 then
+                active[id]=row
+            else
+                partial=true
+            end
+        end
+    end
+    return active,total,partial
+end
+
+function S.Quest(id,active)
+    local log=C_QuestLog or {}
+    local on=active or read(log.IsOnQuest,id)
+    local q={active=on,turned=read(log.IsQuestFlaggedCompleted,id)}
+    if on then
+        q.ready=read(log.ReadyForTurnIn or log.IsComplete,id)
+        local raw=read(log.GetQuestObjectives,id)
+        q.objectivesPartial=type(raw)~="table"
+        if not q.objectivesPartial then
+            q.rows={}
+            for i,row in ipairs(raw) do
+                local text,finished
+                if safe(row) and type(row)=="table" then
+                    text,finished=safe(row.text),safe(row.finished)
+                    q.rows[i]={count=safe(row.numFulfilled),need=safe(row.numRequired),finished=finished,text=text}
+                else
+                    q.rows[i]={}
+                end
+                if type(text)~="string" or type(finished)~="boolean" then q.objectivesPartial=true end
+            end
+        end
+    end
+    return q
+end
+
 function S.Sample()
     local log=C_QuestLog or {}
     local obs={at=time(),level=read(UnitLevel,"player"),xp=read(UnitXP,"player"),maxXP=read(UnitXPMax,"player"),
         position=S.Position(),quests={},items={},skills={},recipes={},availability={}}
-    local count,activeCount=read(log.GetNumQuestLogEntries)
-    local active={}
-    if count and log.GetInfo then
-        for i=1,count do
-            local row=read(log.GetInfo,i)
-            if row and not safe(row.isHeader) and safe(row.questID) and row.questID>0 then active[row.questID]=true end
-        end
-    end
+    local active,activeCount=S.Journal()
+    active=active or {}
     obs.active=active
     local cap=read(log.GetMaxNumQuestsCanAccept)
     if type(cap)=="number" and cap>0 and type(activeCount)=="number" then
@@ -52,23 +93,11 @@ function S.Sample()
         if not fn then return "indisponible" elseif v==nil then return "inconnu" end
         return "observé"
     end
-    obs.availability.journal=status(log.GetNumQuestLogEntries,count)
+    obs.availability.journal=status(log.GetNumQuestLogEntries,activeCount)
     obs.availability.position=obs.position and "observé" or "inconnu"
     local function quest(id)
-        local on=read(log.IsOnQuest,id)
-        if active[id] then on=true end
-        local q={active=on,turned=read(log.IsQuestFlaggedCompleted,id)}
+        local q=S.Quest(id,active[id] and true or nil)
         if q.turned then S.state.history[id]=true end
-        if on then
-            q.ready=read(log.ReadyForTurnIn or log.IsComplete,id)
-            local raw=read(log.GetQuestObjectives,id)
-            if raw then
-                q.rows={}
-                for i,row in ipairs(raw) do
-                    q.rows[i]={count=safe(row.numFulfilled),need=safe(row.numRequired),finished=safe(row.finished),text=safe(row.text)}
-                end
-            end
-        end
         obs.quests[id]=q
     end
     for id in pairs(quests) do quest(id) end
@@ -115,14 +144,6 @@ function S.Sample()
     end
     obs.slots=slots
     return obs
-end
-
-function S.Report(obs)
-    local v,b,_,toc=read(GetBuildInfo)
-    S.state.report={addon="0.2.6",route=S.route.id,revision=S.route.revision,version=v,build=b,interface=toc,
-        name=read(UnitName,"player"),realm=read(GetRealmName),guid=read(UnitGUID,"player"),
-        at=obs.at,observation=obs,navDiagnostic=S.navDiagnostic,activeGroup=(S.route.groups[S.state.cursor] or {}).id,
-        groups=S.state.groups,completedQuests=S.state.history,events=S.state.events,detour=S.state.detour}
 end
 
 function S.ObserveHistory()

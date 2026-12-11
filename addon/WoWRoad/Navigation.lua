@@ -119,7 +119,7 @@ local function drawObjectives(pos,project,segment,aimPoint,now)
             local area=entry.style=="spawn" or entry.style=="visited"
             local size=area and 8 or 12
             texture:SetSize(size,size)
-            texture:SetTexture("Interface\\AddOns\\SillageRoute\\Media\\"..(area and "ring.tga" or "pin.tga"))
+            texture:SetTexture("Interface\\AddOns\\WoWRoad\\Media\\"..(area and "ring.tga" or "pin.tga"))
             texture:SetDrawLayer("OVERLAY",entry.style=="selected" and 2 or (area and 0 or 1))
             if entry.style=="visited" then texture:SetVertexColor(.65,.65,.65,.7)
             elseif area then texture:SetVertexColor(.38,.83,1,.9)
@@ -204,7 +204,7 @@ function S.NavTick(now)
     local p=S.Waypoint(aim,pos,now)
     local goal=p and S.World(p)
     local key=p and aim.id..":"..S.PointKey(p)
-    local engine=SillageRoute_NavEngine
+    local engine=WoWRoad_NavEngine
     if key~=target then
         token=token+1
         if job and engine then engine.Cancel(job) end
@@ -230,8 +230,8 @@ function S.NavTick(now)
     end
     if not engine and not InCombatLockdown() then
         local load=C_AddOns and C_AddOns.LoadAddOn
-        if load then load("SillageRoute_Nav") end
-        engine=SillageRoute_NavEngine
+        if load then load("WoWRoad_Nav") end
+        engine=WoWRoad_NavEngine
     end
     if baked then
         if not following and nearby(pos,baked[1],14) then
@@ -252,7 +252,7 @@ function S.NavTick(now)
                 points,index,job=line,1,nil
                 if not line then S.RefuseWaypoint(aim,p,GetTime()) end
             end
-        end,{profile="Horde",style="balanced",walkLevel=S.obs.level})
+        end,{profile=S.faction,style="balanced",walkLevel=S.obs.level})
     end
     while points and index<#points and nearby(pos,{c=pos.c,x=points[index].x,y=points[index].y,z=points[index].z},following and 6 or 10) do index=index+1 end
     local nextPoint=points and points[index] or goal

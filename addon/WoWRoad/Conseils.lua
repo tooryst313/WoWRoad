@@ -2,7 +2,7 @@ local _, S=...
 local gear=S.Gear
 local recommendations=S.QoL.Rewards
 local frame=CreateFrame("Frame")
-local media="Interface\\AddOns\\SillageRoute\\Media\\"
+local media="Interface\\AddOns\\WoWRoad\\Media\\"
 local arrows,dots=setmetatable({},{__mode="k"}),setmetatable({},{__mode="k"})
 local bagsHooked=setmetatable({},{__mode="k"})
 local rewardOpen,dirty,ready,elapsed,retries=false,false,false,0,0
@@ -112,8 +112,8 @@ end
 
 function S.Rewards()
     local index,link,why=reward()
-    if index then print("SillageRoute · Choix "..index.." · "..link.." ("..why..")")
-    else print("SillageRoute · Aucun choix de récompense comparable.") end
+    if index then print("WoWRoad · Choix "..index.." · "..link.." ("..why..")")
+    else print("WoWRoad · Aucun choix de récompense comparable.") end
 end
 
 function S.StartGearAdvice()

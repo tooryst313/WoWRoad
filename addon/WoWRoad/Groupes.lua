@@ -1,23 +1,15 @@
 local _, S = ...
 local route = S.route
-local progression=S.progression
-if progression and (progression.route~=route.id or progression.revision~=route.revision) then progression=nil end
-S.progression=progression
 S.Nav = {danger={}}
 function S.Log(message) S.navDiagnostic=message end
-SillageRouteContext = S
+WoWRoadContext = S
+if type(route)~="table" or route.schema~="wowroad.route/1" then return end
 local byId = {}
 for _, g in ipairs(route.groups) do
-    for _,o in ipairs(progression and progression.craft[g.id] or {}) do
-        o.extension=true
-        g.craft[#g.craft+1]=o
-    end
-    for _,o in ipairs(progression and progression.opportunities[g.id] or {}) do byId[o.id]=o end
-    for _, list in ipairs({g.objectives, g.craft}) do
+    for _, list in ipairs({g.objectives, g.craft, g.optionalAccepts or {}}) do
         for _, o in ipairs(list) do byId[o.id] = o end
     end
 end
-for _,service in ipairs(progression and progression.vendors or {}) do route.services[#route.services+1]=service end
 S.byId = byId
 
 function S.BookEligible(obs,skill,cap,minLevel)
@@ -38,14 +30,9 @@ function S.Open(character)
     }
     S.state = character.routes[key]
     S.state.products = S.state.products or {}
-    S.state.professionPlan = S.state.professionPlan or {pending={},products={}}
 end
 
-local function craftState(o)
-    return o.extension and S.state.professionPlan or S.state
-end
-
-function S.Pending(o) return craftState(o).pending[o.id] end
+function S.Pending(o) return S.state.pending[o.id] end
 
 function S.Record(kind, value)
     local events = S.state.events
@@ -76,8 +63,8 @@ function S.Evaluate(o, obs)
         count,need=obs.items[o.item],1
         local ok,reason=S.BookEligible(obs,o.skill,o.cap,o.minLevel)
         if count and count>0 then note=ok and "utiliser depuis les sacs" or reason
-        elseif (obs.skills[o.skill] or 0)>0 then done=true;note="Dépeçage appris"
-        else note="vérifier le choix de récompense de Galgar" end
+        elseif (obs.skills[o.skill] or 0)>0 then done=true;note="métier appris"
+        else note="vérifier comment obtenir le livre" end
         if done==nil then done=false end
     elseif o.kind=="recipe" then
         local known=obs.recipes[o.recipe]
@@ -87,7 +74,7 @@ function S.Evaluate(o, obs)
         end
     elseif o.kind=="item" or o.kind=="product" then
         count,need=obs.items[o.item],o.quantity
-        if o.recipe and craftState(o).products[o.id] then done=true;note="produit déjà observé" end
+        if o.recipe and S.state.products[o.id] then done=true;note="produit déjà observé" end
         if o.recipe and not done and (count or 0)<need then
             local parts={}
             for _,m in ipairs(o.materials) do
@@ -139,9 +126,8 @@ function S.Refresh(obs)
             if covered then complete=true end
         end
         for _,o in ipairs(g.craft) do
-            local storage=craftState(o)
-            if not st.craft or not S.Evaluate(o,obs) then storage.pending[o.id]=true
-            elseif o.kind=="product" then storage.products[o.id]=storage.products[o.id] or obs.at end
+            if not st.craft or not S.Evaluate(o,obs) then st.pending[o.id]=true
+            elseif o.kind=="product" then st.products[o.id]=st.products[o.id] or obs.at end
         end
         if not complete or st.detour then break end
         st.groups[g.id]="done"
@@ -150,32 +136,20 @@ function S.Refresh(obs)
         S.Record("groupe",g.id)
     end
     if st.craft then
-        for _,storage in ipairs({st,st.professionPlan}) do
-            for id in pairs(storage.pending) do
-                local o=byId[id]
-                if o and S.Evaluate(o,obs) then
-                    if o.kind=="product" then storage.products[id]=storage.products[id] or obs.at end
-                    storage.pending[id]=nil
-                end
+        for id in pairs(st.pending) do
+            local o=byId[id]
+            if o and S.Evaluate(o,obs) then
+                if o.kind=="product" then st.products[id]=st.products[id] or obs.at end
+                st.pending[id]=nil
             end
         end
     end
     local current=route.groups[st.cursor]
     S.craftHere={}
-    local present={}
     for _,o in ipairs(current and current.craft or {}) do
         S.craftHere[#S.craftHere+1]=o
-        present[o.id]=true
     end
-    local book=byId["j2-livre-depecage"]
-    local knife=byId["j2-couteau"]
-    if book and (obs.items[book.item] or 0)>0 and not present[book.id] then
-        S.craftHere[#S.craftHere+1]=book
-    end
-    if knife and (obs.skills[knife.skill] or 0)>0 and obs.items[knife.item]==0 and not present[knife.id] then
-        S.craftHere[#S.craftHere+1]=knife
-    end
-    for _,o in ipairs(current and progression and progression.opportunities[current.id] or {}) do
+    for _,o in ipairs(current and current.optionalAccepts or {}) do
         local unlocked=obs.level and obs.level>=o.minLevel and obs.journalFree~=0
         for _,id in ipairs(o.requires or {}) do
             if not S.Evaluate(byId[id],obs) then unlocked=false end
