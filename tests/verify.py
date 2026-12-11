@@ -72,6 +72,7 @@ def verify(package, module, route_json, report_path):
     vm, ns = client(empty=True)
     vm.execute(b"""
         active[788]={{text="Objectif de recette",finished=false,numFulfilled=1,numRequired=3}}
+        GetRealmName=function()return "" end
         C_Container.GetContainerNumSlots=function(bag)return bag==0 and 1 or 0 end
         C_Container.GetContainerItemInfo=function()return {itemID=117,stackCount=2} end
         GetProfessions=function()return 1,nil,nil,nil,nil,nil end
@@ -79,6 +80,7 @@ def verify(package, module, route_json, report_path):
         send("PLAYER_LOGIN")
         local snapshot=assert(WoWRoadCharacterReport)
         assert(snapshot.schema=="wowroad.character-report/2")
+        assert(snapshot.sections.identity.data.realm==nil)
         assert(snapshot.sections.position.data.uiMapId==1411)
         assert(snapshot.sections.quests.data.activeCapacity==20)
         assert(snapshot.sections.quests.data.active[1].objectives[1].fulfilled==1)
@@ -126,6 +128,35 @@ def verify(package, module, route_json, report_path):
         assert(report.sections.quests.data.observedTurnIns[790])
     """)
 
+    for same_zone in (True, False):
+        ending, _ = client(empty=True)
+        ending.execute(b"""
+            local sameZone=...
+            GetRealZoneText=function() return "Mulgore" end
+            UnitXP=function() return 75 end
+            send("PLAYER_LOGIN");send("PLAYER_STOPPED_MOVING");tick()
+            local observed=WoWRoadCharacterReport.sections
+            assert(observed.position.status=="ok")
+            local x,y=observed.position.data.x,observed.position.data.y
+            local captured=observed.position.dataCapturedAt
+            C_Map.GetBestMapForUnit=function() return nil end
+            if not sameZone then GetRealZoneText=function() return "Autre zone" end end
+            UnitXP=function() return 0 end;UnitXPMax=function() return 0 end
+            t=t+3;send("PLAYER_LEAVING_WORLD");send("PLAYER_LOGOUT")
+            local report=WoWRoadCharacterReport
+            local location=report.sections.position
+            local identity=report.sections.identity
+            assert(report.finalizedAt==time())
+            assert(identity.data.xp==75 and identity.data.xpMax==400)
+            assert(identity.data.lastKnownXP.capturedAt==captured)
+            if sameZone then
+                assert(location.status=="partial" and location.dataCapturedAt==captured)
+                assert(location.data.uiMapId==1411 and location.data.x==x and location.data.y==y)
+            else
+                assert(location.data.zone=="Autre zone" and not location.data.x)
+            end
+        """, same_zone)
+
     vm, ns = client()
     if ns[b"route"] is not None:
         vm.execute(b"""
@@ -158,6 +189,39 @@ def verify(package, module, route_json, report_path):
         assert(not done and count==0 and needed==1 and note:find("fabrication manuelle"))
         assert(obs.items[2318]==1 and calls==0)
     ''')
+
+    point = {"uiMapId": 1411, "x": 42, "y": 68, "frame": "forever", "source": "Fixture de recette"}
+    handoff = {**fixture, "groups": [
+        {"id": "g4", "type": "sector", "name": "Repere", "instruction": "", "craft": [], "objectives": [
+            {"id": "manual-752", "kind": "manual", "questId": 752, "label": "Trouver le personnage"},
+        ]},
+        {"id": "g5", "type": "camp", "name": "Rendu", "instruction": "", "craft": [], "objectives": [
+            {"id": "turnin-752", "kind": "turnin", "questId": 752, "label": "Rendre", "point": point,
+             "requires": ["manual-752"]},
+            {"id": "accept-753", "kind": "accept", "questId": 753, "label": "Prendre", "point": point,
+             "minLevel": 1, "requires": ["turnin-752"]},
+        ]},
+        {"id": "g6", "type": "sector", "name": "Suite", "instruction": "", "craft": [], "objectives": [
+            {"id": "objective-753", "kind": "objective", "questId": 753, "label": "Collecter", "point": point,
+             "index": 1, "requires": ["accept-753"]},
+        ]},
+    ]}
+    vm, ns = client(route=handoff)
+    vm.execute(b"""
+        active[752]={}
+        send("PLAYER_LOGIN");tick()
+        local ns=WoWRoadContext
+        assert(WoWRoadCharacterReport.sections.identity.data.realm=="Local")
+        assert(ns.state.cursor==1 and ns.aim==nil)
+        assert(ns.Evaluate(ns.byId["manual-752"], {quests={[752]={active=true,ready=true}}}))
+        active[752]=nil
+        send("QUEST_TURNED_IN",752)
+        active[753]={{text="Collecter",finished=false,numFulfilled=0,numRequired=1}}
+        send("QUEST_ACCEPTED",1,753);tick()
+        assert(ns.state.cursor==3 and ns.state.groups.g4=="done" and ns.state.groups.g5=="done")
+        assert(not ns.state.manual["manual-752"])
+        assert(ns.aim and ns.aim.id=="objective-753" and ns.aim.index==1 and calls==0)
+    """)
 
     if route_json:
         route = json.loads(route_json.read_bytes())

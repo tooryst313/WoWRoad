@@ -6,6 +6,10 @@ local function integer(value, minimum)
     return type(value)=="number" and value>=minimum and value%1==0 and value or nil
 end
 
+local function nonBlank(value)
+    if type(value)=="string" and value:find("%S") then return value end
+end
+
 local function section(at, status, data, reason)
     return {checkedAt=at, dataCapturedAt=data and at or nil, status=status, data=data, reason=reason}
 end
@@ -176,15 +180,22 @@ local function recipes(at)
     return section(at,"partial",{learned=learned},"Fenêtre de métier observée")
 end
 
-local function position(at)
+local function position(at, previous)
     local map=C_Map and integer(read(C_Map.GetBestMapForUnit,"player"),1)
     local vector=map and read(C_Map.GetPlayerMapPosition,map,"player")
-    local zone=read(GetRealZoneText)
+    local zone=nonBlank(read(GetRealZoneText))
     local x,y
     if vector then x,y=read(vector.GetXY,vector) end
     if type(x)=="number" and type(y)=="number" and x>=0 and x<=1 and y>=0 and y<=1
         and (x~=0 or y~=0) then
         return section(at,"ok",{uiMapId=map,x=x*100,y=y*100,zone=zone,frame="forever"})
+    end
+    -- La fermeture de la carte peut retirer les coordonnées avant PLAYER_LOGOUT.
+    local known=previous and previous.data
+    if known and known.uiMapId and type(known.x)=="number" and type(known.y)=="number"
+        and (not map or map==known.uiMapId) and (not zone or zone==known.zone) then
+        return {checkedAt=at, dataCapturedAt=previous.dataCapturedAt, status="partial", data=known,
+            reason="Dernière position observée pendant la session"}
     end
     return section(at,(map or zone) and "partial" or "unavailable",(map or zone) and {uiMapId=map,zone=zone} or nil)
 end
@@ -200,15 +211,25 @@ function S.CaptureCharacter(final)
     local level=integer(read(UnitLevel,"player"),1)
     local xp,xpMax=integer(read(UnitXP,"player"),0),integer(read(UnitXPMax,"player"),0)
     local name=read(UnitName,"player")
-    local realm=read(GetRealmName)
+    local realm=nonBlank(read(GetRealmName))
     local _,build,_,interface=read(GetBuildInfo)
     local copper=integer(read(GetMoney),0)
     local previous=WoWRoadCharacterReport
     local old=type(previous)=="table" and previous.characterGuid==guid and previous.sections or {}
+    local live=type(previous)=="table" and previous.reason=="session" and old or {}
+    local identity=live.identity and live.identity.data
+    local lastKnownXP
+    if (not xp or not xpMax or xpMax==0) and identity and level==identity.level
+        and integer(identity.xp,0) and integer(identity.xpMax,1) then
+        lastKnownXP=identity.lastKnownXP or {level=level,xp=identity.xp,xpMax=identity.xpMax,
+            capturedAt=live.identity.dataCapturedAt}
+        xp,xpMax=lastKnownXP.xp,lastKnownXP.xpMax
+    end
     local sections={
-        identity=section(at,(race and class and faction and level and xp) and "ok" or "partial",
-            {guid=guid,name=name,realm=realm,race=race,class=class,faction=faction,level=level,xp=xp,xpMax=xpMax}),
-        position=position(at),
+        identity=section(at,(race and class and faction and level and xp and not lastKnownXP) and "ok" or "partial",
+            {guid=guid,name=name,realm=realm,race=race,class=class,faction=faction,level=level,xp=xp,xpMax=xpMax,
+            lastKnownXP=lastKnownXP}),
+        position=position(at,live.position),
         quests=journal(at,old.quests and old.quests.data),
         professions=professions(at),
         bags=bags(at),
@@ -257,6 +278,11 @@ observer:SetScript("OnEvent",function(_,event,id)
             end
             return
         end
+        if event=="PLAYER_LEAVING_WORLD" then
+            dirty,delay=false,0
+            S.CaptureCharacter()
+            return
+        end
         if event=="QUEST_TURNED_IN" and integer(safe(id),1) then turnIns[id]={at=time()} end
         dirty=true
     end
@@ -266,8 +292,9 @@ observer:SetScript("OnUpdate",function(_,elapsed)
     delay=delay+elapsed
     if delay>=0.75 then delay=0;dirty=false;S.CaptureCharacter() end
 end)
-for _,event in ipairs({"PLAYER_LOGIN","PLAYER_ENTERING_WORLD","PLAYER_LOGOUT","QUEST_TURNED_IN","QUEST_LOG_UPDATE",
-    "PLAYER_XP_UPDATE","PLAYER_LEVEL_UP","ZONE_CHANGED_NEW_AREA","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED",
+for _,event in ipairs({"PLAYER_LOGIN","PLAYER_ENTERING_WORLD","PLAYER_LEAVING_WORLD","PLAYER_LOGOUT",
+    "QUEST_TURNED_IN","QUEST_LOG_UPDATE","PLAYER_XP_UPDATE","PLAYER_LEVEL_UP","PLAYER_STOPPED_MOVING",
+    "ZONE_CHANGED_NEW_AREA","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED",
     "SPELLS_CHANGED","PLAYER_EQUIPMENT_CHANGED","PLAYER_MONEY","TRADE_SKILL_LIST_UPDATE"}) do
     if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid(event) then observer:RegisterEvent(event) end
 end

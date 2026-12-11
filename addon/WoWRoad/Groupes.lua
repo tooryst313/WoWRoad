@@ -44,12 +44,14 @@ function S.Evaluate(o, obs)
     local done, count, need, note
     local q = (obs.quests or {})[o.questId]
     if S.state.manual[o.id] then return true,nil,nil,"confirmé" end
-    if o.kind=="accept" or o.kind=="turnin" or o.kind=="objective" then
+    if o.kind=="accept" or o.kind=="turnin" or o.kind=="objective" or (o.kind=="manual" and o.questId) then
         if S.state.history[o.questId] or (q and q.turned) then return true,nil,nil,"rendue" end
         if o.kind=="accept" then
             done=q and q.active
             if obs.level and o.minLevel>obs.level then note="niveau "..o.minLevel.." requis · rendre les quêtes disponibles" end
         elseif o.kind=="turnin" then done=q and q.turned
+        elseif o.kind=="manual" then
+            if q and q.ready==true then return true,nil,nil,"prête à rendre" end
         elseif q then
             local row=q.rows and q.rows[o.index]
             if row then done,count,need=row.finished,row.count,row.need end
