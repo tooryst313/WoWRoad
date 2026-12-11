@@ -78,10 +78,13 @@ local function journal(at, previous)
 end
 
 local function professions(at)
-    if not GetProfessions or not GetProfessionInfo then return section(at,"unavailable") end
-    local valid,a,b,c,d,e,f=pcall(GetProfessions)
-    if not valid then return section(at,"unavailable") end
     local result,complete,seen={},true,{}
+    local valid,a,b,c,d,e,f=pcall(GetProfessions)
+    if not valid or not GetProfessionInfo then
+        local full=S.SkillLines(result,seen)
+        if full==nil then return section(at,"unavailable") end
+        return section(at,full and "ok" or "partial",result)
+    end
     local function add(raw)
         local index=safe(raw)
         if index==nil and not (issecretvalue and issecretvalue(raw)) then return end
@@ -96,6 +99,7 @@ local function professions(at)
         if not integer(rank,0) then complete=false end
     end
     add(a);add(b);add(c);add(d);add(e);add(f)
+    S.SkillLines(result,seen)
     return section(at,complete and "ok" or "partial",result)
 end
 
@@ -167,19 +171,6 @@ local function equipment(at)
     return section(at,complete and "ok" or "partial",result)
 end
 
-local function recipes(at)
-    local trade=C_TradeSkillUI or {}
-    local ids=read(trade.GetAllRecipeIDs)
-    if type(ids)~="table" or #ids==0 then return section(at,"unavailable") end
-    local learned={}
-    for _,raw in ipairs(ids) do
-        local id=integer(safe(raw),1)
-        local recipe=id and read(trade.GetRecipeInfo,id)
-        if recipe and safe(recipe.learned)==true then learned[#learned+1]={recipeId=id,name=safe(recipe.name)} end
-    end
-    return section(at,"partial",{learned=learned},"Fenêtre de métier observée")
-end
-
 local function position(at, previous)
     local map=C_Map and integer(read(C_Map.GetBestMapForUnit,"player"),1)
     local vector=map and read(C_Map.GetPlayerMapPosition,map,"player")
@@ -200,7 +191,7 @@ local function position(at, previous)
     return section(at,(map or zone) and "partial" or "unavailable",(map or zone) and {uiMapId=map,zone=zone} or nil)
 end
 
-function S.CaptureCharacter(final)
+function S.CaptureCharacter(final,event)
     local guid=read(UnitGUID,"player")
     if type(guid)~="string" or not guid:match("^Player%-%d+%-%x+$") then return end
     local at=time()
@@ -235,9 +226,9 @@ function S.CaptureCharacter(final)
         bags=bags(at),
         spells=spells(at),
         equipment=equipment(at),
-        recipes=recipes(at),
         money=section(at,copper and "ok" or "unavailable",copper and {copper=copper} or nil),
     }
+    S.CollectContext(sections,old,at,event,section)
     if S.state and S.route then
         local group=S.route.groups[S.state.cursor]
         sections.wowroad=section(at,"ok",{routeId=S.route.id,revision=S.route.revision,
@@ -268,7 +259,7 @@ observer:SetScript("OnEvent",function(_,event,id)
     if event=="PLAYER_LOGIN" then
         ready=true
         turnIns={}
-        S.CaptureCharacter()
+        S.CaptureCharacter(false,event)
     elseif ready then
         if event=="PLAYER_LOGOUT" then
             ready,dirty,delay=false,false,0
@@ -280,21 +271,25 @@ observer:SetScript("OnEvent",function(_,event,id)
         end
         if event=="PLAYER_LEAVING_WORLD" then
             dirty,delay=false,0
-            S.CaptureCharacter()
+            S.CaptureCharacter(false,event)
             return
         end
         if event=="QUEST_TURNED_IN" and integer(safe(id),1) then turnIns[id]={at=time()} end
+        if event=="TAXIMAP_OPENED" or event=="TRADE_SKILL_LIST_UPDATE" or event=="TRADE_SKILL_SHOW" then
+            S.CaptureCharacter(false,event)
+        end
         dirty=true
     end
 end)
 observer:SetScript("OnUpdate",function(_,elapsed)
     if not dirty then return end
     delay=delay+elapsed
-    if delay>=0.75 then delay=0;dirty=false;S.CaptureCharacter() end
+    if delay>=0.75 then delay=0;dirty=false;S.CaptureCharacter(false,"UPDATE") end
 end)
 for _,event in ipairs({"PLAYER_LOGIN","PLAYER_ENTERING_WORLD","PLAYER_LEAVING_WORLD","PLAYER_LOGOUT",
     "QUEST_TURNED_IN","QUEST_LOG_UPDATE","PLAYER_XP_UPDATE","PLAYER_LEVEL_UP","PLAYER_STOPPED_MOVING",
     "ZONE_CHANGED_NEW_AREA","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED",
-    "SPELLS_CHANGED","PLAYER_EQUIPMENT_CHANGED","PLAYER_MONEY","TRADE_SKILL_LIST_UPDATE"}) do
+    "PLAYER_TALENT_UPDATE","TRAIT_CONFIG_UPDATED","ACTIVE_PLAYER_SPECIALIZATION_CHANGED","UNIT_PET",
+    "TAXIMAP_OPENED","HEARTHSTONE_BOUND","TRADE_SKILL_SHOW","SPELLS_CHANGED","PLAYER_EQUIPMENT_CHANGED","PLAYER_MONEY","TRADE_SKILL_LIST_UPDATE"}) do
     if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid(event) then observer:RegisterEvent(event) end
 end

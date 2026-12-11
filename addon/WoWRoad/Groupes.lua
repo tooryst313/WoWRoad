@@ -161,8 +161,18 @@ function S.Refresh(obs)
     end
     local current=route.groups[st.cursor]
     S.craftHere={}
+    local present={}
     for _,o in ipairs(current and current.craft or {}) do
         S.craftHere[#S.craftHere+1]=o
+        present[o.id]=true
+    end
+    -- Un livre acquis ou un outil manquant reste pertinent après son groupe.
+    for id in pairs(st.pending) do
+        local o=byId[id]
+        if o and not present[id] and ((o.kind=="book" and (obs.items[o.item] or 0)>0)
+            or (o.kind=="item" and not o.recipe and o.skill and (obs.skills[o.skill] or 0)>0 and obs.items[o.item]==0)) then
+            S.craftHere[#S.craftHere+1]=o
+        end
     end
     for _,o in ipairs(current and current.optionalAccepts or {}) do
         local unlocked=obs.level and obs.level>=o.minLevel and obs.journalFree~=0

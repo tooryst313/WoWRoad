@@ -95,8 +95,10 @@ def verify(package, module, route_json, report_path):
         assert(snapshot.sections.quests.data.active[1].objectives[1].fulfilled==1)
         assert(snapshot.sections.quests.data.activeStatus=="ok")
         assert(snapshot.sections.bags.data[1].count==2 and snapshot.sections.professions.data[1].rank==50)
+        observeContext()
         history[788]=true;active[788]=nil
         send("QUEST_TURNED_IN",788);tick();send("PLAYER_LOGOUT")
+        checkContext()
         assert(WoWRoadCharacterReport.sections.quests.data.completed[1]==788)
         assert(WoWRoadCharacterReport.sections.quests.data.observedTurnIns[788])
         assert(WoWRoadCharacterReport.finalizedAt and calls==0)
@@ -129,6 +131,7 @@ def verify(package, module, route_json, report_path):
         send("PLAYER_LOGIN");send("PLAYER_ENTERING_WORLD",true,false);tick()
         local quests=WoWRoadCharacterReport.sections.quests.data
         assert(next(quests.observedTurnIns)==nil and #quests.completed==0)
+        assert(not WoWRoadCharacterReport.sections.recipes.data)
         send("QUEST_TURNED_IN",790)
         UnitGUID=function() return nil end
         send("PLAYER_LOGOUT");tick()
@@ -186,8 +189,10 @@ def verify(package, module, route_json, report_path):
     vm, ns = client(route=fixture)
     vm.execute(b"testWorldQuests()")
 
+    durotar = {"c":1, "left":-1962.5, "right":-7250, "top":1808.333, "bottom":-1716.667}
+    wide = {**fixture, "frames":{frame:{"1411":durotar} for frame in ("era","forever")}}
     for scenario in ("testMinimap", "testGeography", "testFlexibleNavigation", "testFlexibleTrace"):
-        vm, ns = client(route=fixture)
+        vm, ns = client(route=fixture if scenario == "testMinimap" else wide)
         vm.execute((scenario + "()").encode())
 
     mulgore = {"c":1, "left":2479.167, "right":-3675, "top":266.666, "bottom":-3835.416}
@@ -203,6 +208,14 @@ def verify(package, module, route_json, report_path):
                   for i,step in enumerate(steps)]}
     vm, ns = client(route=lifecycle)
     vm.execute(b"testMapLifecycle()")
+    vm, ns = client(route=fixture)
+    vm.execute(b"testEquipment()")
+
+    restored, _ = client(route=fixture)
+    restored.execute(b"""
+        WoWRoadCharacter.window={right=420,top=85,locked=true}
+        send("PLAYER_LOGIN");testRestoredWindow()
+    """)
 
     vm, ns = client(route=fixture)
     vm.execute(b'''

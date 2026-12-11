@@ -453,7 +453,7 @@ function testFlexibleTrace()
     assert(ns.arrow.label.text:find('Chemin',1,true))
     local mark
     for _,f in ipairs(widgets) do if rawget(f,'entry') and f.shown and f.entry.selected then mark=f end end
-    assert(mark and math.abs(mark.entry.x-(bw.y+4505)/905)<.00001,'repère sélectionné suit la nouvelle destination')
+    assert(mark and math.abs(mark.entry.x-.462)<.00001,'repère sélectionné suit la nouvelle destination')
     assert(not ns.ObjectiveGeometry(o).points[1].visitedAt and ns.rows[o.id].count==0 and calls==0)
     print('TRACE ET REPERE SYNCHRONISES OK')
 end
@@ -537,4 +537,120 @@ function testPublishedMap()
         end
     end
     error("Premier repère absent")
+end
+
+function testEquipment()
+    send("PLAYER_LOGIN")
+    local equipped="item:1"
+    local power={["item:1"]=2,["item:2"]=12,["item:3"]=1}
+    GetInventoryItemLink=function(_,slot) if slot==5 then return equipped end end
+    C_Container.GetContainerNumSlots=function(bag)return bag==0 and 1 or 0 end
+    C_Container.GetContainerItemLink=function()return "item:2" end
+    C_Item.GetItemStats=function(link)return {ITEM_MOD_STRENGTH_SHORT=power[link]} end
+    C_Item.GetItemInfo=function(link)
+        if link=="item:247846" then return link,link,1,1,1,"Consommable","",1,"",nil,0,0,0 end
+        return link,link,2,1,1,"Armure","Cuir",1,"INVTYPE_CHEST",nil,link=="item:3" and 20 or 10,4,2
+    end
+    local choices={"item:3","item:2"}
+    local quantities={1,1}
+    GetNumQuestChoices=function()return #choices end
+    GetQuestItemLink=function(_,i)return choices[i] end
+    GetQuestItemInfo=function(_,i)return choices[i],nil,quantities[i],nil,nil,tonumber(choices[i]:match("%d+")) end
+    GetQuestID=function()return 0 end
+    local first,second=widget(),widget()
+    for i,b in ipairs({first,second}) do
+        b.type="choice";b.objectType="item";b.GetID=function()return i end
+        b.IsShown=function()return true end
+    end
+    QuestInfoRewardsFrame={RewardButtons={first,second},IsShown=function()return true end}
+    local bag=widget()
+    bag.GetID=function()return 1 end
+    bag.GetBagID=function()return 0 end
+    local container={EnumerateValidItems=function()return ipairs({bag}) end,IsShown=function()return true end,UpdateItems=function()end}
+    ContainerFrameContainer={ContainerFrames={container}}
+    hooksecurefunc=function(obj,key,fn)
+        local previous=obj[key]
+        obj[key]=function(...)previous(...);fn(...)end
+    end
+    local function hasMark(button,texture)
+        for _,marker in ipairs(rawget(button,"textures") or {}) do
+            if marker.shown and marker.texture:find(texture,1,true) then return true end
+        end
+        return false
+    end
+    send("BAG_UPDATE_DELAYED");tick()
+    assert(hasMark(bag,"qol-upgrade.tga"))
+    send("QUEST_COMPLETE");tick()
+    assert(ns.RewardChoice()==2,"recommandation d'amélioration")
+    do
+        assert(hasMark(second,"disc-16.tga") and hasMark(second,"qol-upgrade.tga"))
+        assert(not hasMark(first,"disc-16.tga"))
+    end
+    equipped="item:2"
+    send("PLAYER_EQUIPMENT_CHANGED",5);tick()
+    assert(not hasMark(bag,"qol-upgrade.tga"))
+    local best,_,why=ns.RewardChoice()
+    assert(best==1 and why=="prix de revente")
+    do
+        assert(hasMark(first,"disc-16.tga") and not hasMark(second,"qol-upgrade.tga"))
+        quantities[2]=3
+        send("QUEST_COMPLETE");tick()
+        assert(ns.RewardChoice()==2,"valeur de revente de la pile")
+        quantities[2]=1
+        choices[2]="item:4"
+        local knownInfo=C_Item.GetItemInfo
+        C_Item.GetItemInfo=function(link)if link~="item:4" then return knownInfo(link) end end
+        send("QUEST_COMPLETE");tick()
+        assert(not ns.RewardChoice() and not hasMark(first,"disc-16.tga"),"choix suspendu durant le chargement")
+        C_Item.GetItemInfo=knownInfo
+        power["item:4"]=20
+        send("GET_ITEM_INFO_RECEIVED",4);tick()
+        assert(ns.RewardChoice()==2 and hasMark(second,"disc-16.tga"))
+    end
+
+    send("QUEST_FINISHED");tick()
+    assert(not hasMark(second,"disc-16.tga") and calls==0)
+    print("CONSEILS OK")
+end
+
+function observeContext()
+    GetBindLocation=function()return "Village" end
+    stock[6948]=1
+    UnitExists=function(unit)return unit=="pet" end
+    UnitCreatureFamily=function()return "Loup" end
+    Enum={SpellBookSpellBank={Pet=2},FlightPathState={Current=1,Reachable=2,Unreachable=3}}
+    C_SpellBook={HasPetSpells=function()return 1 end,GetSpellBookItemInfo=function()return {spellID=123} end}
+    C_SpecializationInfo={GetSpecialization=function()return 1 end,GetSpecializationInfo=function()return 11,"Test" end}
+    C_ClassTalents={GetActiveConfigID=function()return 9 end}
+    C_Traits={GetConfigInfo=function()return {treeIDs={12}} end,GetTreeNodes=function()return {13} end,
+        GetNodeInfo=function()return {activeRank=2,activeEntry={entryID=14}} end}
+    GetTaxiMapID=function()return 1411 end
+    C_TaxiMap={GetAllTaxiNodes=function()return {
+        {nodeID=15,state=1,isMapLayerTransition=false},{nodeID=16,state=2,isMapLayerTransition=false},
+        {nodeID=17,state=3,isMapLayerTransition=false}}end}
+    send("TAXIMAP_OPENED")
+    C_TaxiMap=nil
+    local trade=C_TradeSkillUI
+    trade.GetBaseProfessionInfo=function()return {professionID=197}end
+    trade.GetFilteredRecipeIDs=function()return {100}end
+    trade.GetRecipeInfo=function()return {learned=true,canSkillUp=true}end
+    trade.GetRecipeSchematic=function()return {reagentSlotSchematics={
+        {slotIndex=1,quantityRequired=3,reagents={{itemID=2589}}}}} end
+    send("TRADE_SKILL_SHOW")
+    trade.GetRecipeSchematic=nil
+    send("TRADE_SKILL_LIST_UPDATE")
+    trade.IsTradeSkillLinked=function()return true end
+    trade.GetFilteredRecipeIDs=function()return {101}end
+    send("TRADE_SKILL_LIST_UPDATE")
+    trade.GetFilteredRecipeIDs=nil
+end
+
+function checkContext()
+    local s=WoWRoadCharacterReport.sections
+    assert(s.pet.data.spells[1].spellId==123 and s.talents.data.learned[1].rank==2)
+    assert(s.hearthstone.data.ordinaryCount==1)
+    assert(s.flightPaths.retained and s.flightPaths.data.knownByNode[16] and not s.flightPaths.data.knownByNode[17])
+    local list=s.recipes.data.byProfession[197].learned
+    assert(s.recipes.retained and #list==1 and list[1].recipeId==100 and list[1].reagentsRetained)
+    assert(list[1].reagents[1].options[1].itemId==2589 and calls==0)
 end
