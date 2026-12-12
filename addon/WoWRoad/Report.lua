@@ -1,6 +1,6 @@
 local _, S = ...
 local read, safe = S.read, S.readable
-local turnIns = {}
+local turnIns,sessionGuid,completeHistory = {},nil,nil
 
 local function integer(value, minimum)
     return type(value)=="number" and value>=minimum and value%1==0 and value or nil
@@ -22,7 +22,7 @@ local function lastComplete(previous, key, fallback)
     return previous[fallback]
 end
 
-local function journal(at, previous)
+local function journal(at, previous, closing)
     local savedTurnIns=previous and previous.observedTurnIns
     if type(savedTurnIns)=="table" and savedTurnIns~=turnIns then
         for id,turnIn in pairs(savedTurnIns) do turnIns[id]=turnIns[id] or turnIn end
@@ -52,22 +52,60 @@ local function journal(at, previous)
     local previousCompleted=lastComplete(previous,"completed","lastCompleteCompleted")
     if type(ids)=="table" then
         local completed,seen,complete={},{},true
-        for _,raw in ipairs(ids) do
+        local count=0
+        for key,raw in pairs(ids) do
+            count=count+1
+            if not integer(key,1) then complete=false end
             local id=integer(safe(raw),1)
             if not id then complete=false
             elseif not seen[id] then seen[id]=true;completed[#completed+1]=id end
         end
+        if count~=#ids then complete=false end
         if #completed==0 and previousCompleted and type(previousCompleted.data)=="table" and #previousCompleted.data>0 then
             data.completedCause="empty-contradicts-previous"
+        elseif closing and #completed==0 and not completeHistory then
+            data.completedCause="empty-during-exit"
         else
             if #completed==0 and next(turnIns) then
                 complete=false
                 data.completedCause="empty-after-observed-turn-in"
             end
+            if completeHistory then
+                for _,id in ipairs(completeHistory.data) do
+                    if not seen[id] then
+                        complete=false
+                        data.completedCause="incomplete-session-history"
+                        break
+                    end
+                end
+            end
             table.sort(completed)
             data.completed=completed
             data.completedStatus=complete and "ok" or "partial"
             data.completedCapturedAt=at
+        end
+    end
+    -- At shutdown the API may already have discarded the quest log. Only a
+    -- complete observation in this login may supply negative membership.
+    -- Later turn-ins remain independent, timestamped positive evidence.
+    if data.completedStatus=="ok" then
+        completeHistory={data=data.completed,capturedAt=at}
+    elseif closing and completeHistory and completeHistory.capturedAt<=at then
+        local known={}
+        for _,id in ipairs(completeHistory.data) do known[id]=true end
+        local conflicting=false
+        for _,id in ipairs(data.completed or {}) do
+            if not known[id] and not turnIns[id] then conflicting=true end
+        end
+        if conflicting then
+            completeHistory=nil
+        else
+            data.completedReadStatus=data.completedStatus
+            data.completedCause=data.completedCause or "unavailable-during-exit"
+            data.completed=completeHistory.data
+            data.completedCapturedAt=completeHistory.capturedAt
+            data.completedStatus="ok"
+            data.completedSource="session-snapshot"
         end
     end
     if data.activeStatus~="ok" then data.lastCompleteActive=lastComplete(previous,"active","lastCompleteActive") end
@@ -194,6 +232,9 @@ end
 function S.CaptureCharacter(final,event)
     local guid=read(UnitGUID,"player")
     if type(guid)~="string" or not guid:match("^Player%-%d+%-%x+$") then return end
+    if sessionGuid~=guid then
+        turnIns,completeHistory,sessionGuid={},nil,guid
+    end
     local at=time()
     local _,race=read(UnitRace,"player")
     local _,class=read(UnitClass,"player")
@@ -221,7 +262,7 @@ function S.CaptureCharacter(final,event)
             {guid=guid,name=name,realm=realm,race=race,class=class,faction=faction,level=level,xp=xp,xpMax=xpMax,
             lastKnownXP=lastKnownXP}),
         position=position(at,live.position),
-        quests=journal(at,old.quests and old.quests.data),
+        quests=journal(at,old.quests and old.quests.data,final or event=="PLAYER_LEAVING_WORLD"),
         professions=professions(at),
         bags=bags(at),
         spells=spells(at),
@@ -258,12 +299,13 @@ local ready,dirty,delay=false,false,0
 observer:SetScript("OnEvent",function(_,event,id)
     if event=="PLAYER_LOGIN" then
         ready=true
-        turnIns={}
+        turnIns,completeHistory,sessionGuid={},nil,nil
         S.CaptureCharacter(false,event)
     elseif ready then
         if event=="PLAYER_LOGOUT" then
             ready,dirty,delay=false,false,0
-            if not S.CaptureCharacter(true) and type(WoWRoadCharacterReport)=="table" then
+            if not S.CaptureCharacter(true) and type(WoWRoadCharacterReport)=="table"
+                and WoWRoadCharacterReport.characterGuid==sessionGuid then
                 WoWRoadCharacterReport.finalizedAt=time()
                 WoWRoadCharacterReport.reason="session-end"
             end

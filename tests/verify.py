@@ -124,6 +124,30 @@ def verify(package, module, route_json, report_path):
         assert(report.sections.quests.data.observedTurnIns[788] and report.sections.quests.data.observedTurnIns[789])
     """)
 
+    for response in ("{}", "nil", "{747}", "{747, false}"):
+        exit_vm, _ = client(empty=True)
+        exit_vm.execute(b"""
+            history[747]=true;history[752]=true
+            send("PLAYER_LOGIN");tick()
+            local at=WoWRoadCharacterReport.sections.quests.data.completedCapturedAt
+            t=t+7;send("QUEST_TURNED_IN",755)
+            C_QuestLog.GetAllCompletedQuestIDs=function()return """ + response.encode() + b""" end
+            send("PLAYER_LEAVING_WORLD");send("PLAYER_LOGOUT")
+            local q=WoWRoadCharacterReport.sections.quests.data
+            assert(q.completedStatus=="ok" and q.completedSource=="session-snapshot")
+            assert(q.completedCapturedAt==at and #q.completed==2 and q.completed[2]==752)
+            assert(q.observedTurnIns[755].at==time() and q.completedReadStatus~="ok")
+            assert(WoWRoadCharacterReport.finalizedAt>at)
+        """)
+    unknown, _ = client(empty=True)
+    unknown.execute(b"""
+        C_QuestLog.GetAllCompletedQuestIDs=function()return nil end
+        send("PLAYER_LOGIN")
+        C_QuestLog.GetAllCompletedQuestIDs=function()return {} end
+        send("PLAYER_LOGOUT")
+        assert(WoWRoadCharacterReport.sections.quests.data.completedStatus=="unavailable")
+    """)
+
     other_character, _ = client(empty=True)
     other_character.execute(saved_report)
     other_character.execute(b"""
