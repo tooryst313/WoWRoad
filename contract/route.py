@@ -118,7 +118,7 @@ def validate(route):
              "Service invalide.")
         point(service.get("point"), frames)
 
-    seen, prior = set(), set()
+    seen, prior, offered = set(), set(), set()
     for group in groups:
         need(isinstance(group, dict), "Groupe attendu.")
         group_id = group.get("id")
@@ -129,8 +129,16 @@ def validate(route):
             point(group["point"], frames)
         seen.add(group_id)
         objectives, craft, optional = (group.get("objectives"), group.get("craft"), group.get("optionalAccepts", []))
-        need(isinstance(objectives, list) and objectives and isinstance(craft, list) and isinstance(optional, list),
+        need(isinstance(objectives, list) and isinstance(craft, list) and isinstance(optional, list),
              f"{group_id} — listes d’actions invalides.")
+        if not objectives:
+            need(group["type"] == "camp" and optional and not craft and "point" in group,
+                 f"{group_id} — passage facultatif sans camp local.")
+            for row in optional:
+                need(isinstance(row, dict) and isinstance(row.get("point"), dict) and
+                     all(row["point"].get(k) == group["point"].get(k)
+                         for k in ("uiMapId", "frame", "x", "y", "z", "phase")),
+                     f"{group_id} — prise hors du passage facultatif.")
         if group["type"] == "travel":
             need(isinstance(objectives[0], dict) and objectives[0].get("kind") == "arrive",
                  f"{group_id} — le trajet doit commencer par une arrivée.")
@@ -141,7 +149,9 @@ def validate(route):
         for row in craft:
             action(row, CRAFT, seen, prior, frames)
         for row in optional:
-            action(row, {"accept"}, seen, prior, frames)
+            action(row, {"accept"}, seen, prior | offered, frames)
+            offered.add(row["id"])
+    need(prior, "Aucune étape principale.")
 
 
 def lua(value):

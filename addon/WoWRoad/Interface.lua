@@ -112,7 +112,7 @@ local function rows(f,list,craft)
                 end
             end
         end
-        local text=prefix..objectiveLabel
+        local text=prefix..(o.planOrder and o.kind=="accept" and "Facultatif · " or "")..objectiveLabel
         if not nativeCount and (need or o.kind=="objective") then text=text.."   "..(count or "?").."/"..(need or o.quantity or "?") end
         if note then text=text.."  ("..note..")" end
         y=row(f,i,y,text,done and {.53,.82,.59} or (locked and {.65,.65,.65} or {1,.94,.79}),function(_,mouse)
@@ -279,7 +279,7 @@ tracker:SetScript("OnUpdate",function(_,dt)
     if elapsed<.25 then return end
     elapsed=0
     local g=S.route.groups[S.state.cursor]
-    if dirty or (g and g.type=="travel" and S.Arrived(g.objectives[1].point,S.Position())) then
+    if dirty or S.OffersChanged() or (g and g.type=="travel" and S.Arrived(g.objectives[1].point,S.Position())) then
         dirty=false;refresh()
     end
     S.NavTick(GetTime(),window:IsShown())

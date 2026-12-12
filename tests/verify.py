@@ -213,6 +213,29 @@ def verify(package, module, route_json, report_path):
     vm, ns = client(route=fixture)
     vm.execute(b"testWorldQuests()")
 
+    point = {"uiMapId":1411,"x":50,"y":50,"frame":"era","source":"test"}
+    offer = {"id":"opt","kind":"accept","questId":790,"minLevel":1,"point":point,"label":"Sarkoth","planOrder":1}
+    passage = {"id":"optcamp","type":"camp","name":"Passage","instruction":"","objectives":[],
+               "craft":[],"point":point,"optionalAccepts":[offer]}
+    vm, ns = client(route={**fixture, "groups":[passage,*fixture["groups"]]})
+    vm.execute(b"""
+        send("PLAYER_LOGIN")
+        local s=WoWRoadContext
+        assert(s.state.cursor==2)
+        local obs=s.Sample()
+        obs.position={c=1,map=1412,x=-650,y=-4050}
+        s.Refresh(obs);assert(#s.opportunities==0)
+        obs.position.map=1411
+        s.Refresh(obs);assert(#s.opportunities==1 and s.opportunities[1].questId==790)
+        obs.position.x=-400
+        s.Refresh(obs);assert(#s.opportunities==0)
+        obs.position.x=-650
+        obs.journalFree=0
+        s.Refresh(obs);assert(#s.opportunities==0)
+        s.state.manual.lire=true
+        s.Refresh(obs);assert(s.state.cursor==3 and calls==0)
+    """)
+
     durotar = {"c":1, "left":-1962.5, "right":-7250, "top":1808.333, "bottom":-1716.667}
     wide = {**fixture, "frames":{frame:{"1411":durotar} for frame in ("era","forever")}}
     for scenario in ("testMinimap", "testGeography", "testFlexibleNavigation", "testFlexibleTrace"):

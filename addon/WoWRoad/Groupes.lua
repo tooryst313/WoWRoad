@@ -114,6 +114,34 @@ function S.Evaluate(o, obs)
     return done,count,need,note
 end
 
+-- A stop containing only optional pickups never holds the cursor. Keep
+-- its offers visible on the actual leg, only while passing their location.
+local function localOffers(cursor,pos)
+    local offers={}
+    local first=cursor-1
+    while first>0 and #route.groups[first].objectives==0 do first=first-1 end
+    for i=math.max(first,1),math.min(cursor,#route.groups) do
+        local g=route.groups[i]
+        if S.state.groups[g.id]~="skipped" then
+            for _,o in ipairs(g.optionalAccepts or {}) do
+                local p=o.point
+                if (not p and i==cursor) or (p and pos and pos.map==p.uiMapId and S.Arrived(p,pos)) then
+                    offers[#offers+1]=o
+                end
+            end
+        end
+    end
+    return offers
+end
+
+function S.OffersChanged()
+    if not S.watchOffers then return false end
+    local nextOffers=localOffers(S.state.cursor,S.Position())
+    if #nextOffers~=#S.localOffers then return true end
+    for i,o in ipairs(nextOffers) do if S.localOffers[i]~=o then return true end end
+    return false
+end
+
 function S.Refresh(obs)
     local st=S.state
     S.obs=obs
@@ -134,7 +162,7 @@ function S.Refresh(obs)
         -- Un passage déjà dépassé est attesté par les quêtes du secteur desservi.
         if g.type=="travel" and route.groups[st.cursor+1] then
             local nextGroup=route.groups[st.cursor+1]
-            local covered=true
+            local covered=#nextGroup.objectives>0
             for _,o in ipairs(nextGroup.objectives) do
                 if not o.questId or not S.Evaluate(o,obs) then covered=false end
             end
@@ -174,7 +202,10 @@ function S.Refresh(obs)
             S.craftHere[#S.craftHere+1]=o
         end
     end
-    for _,o in ipairs(current and current.optionalAccepts or {}) do
+    local previous=route.groups[st.cursor-1]
+    S.watchOffers=(current and current.optionalAccepts) or (previous and previous.optionalAccepts)
+    S.localOffers=localOffers(st.cursor,obs.position)
+    for _,o in ipairs(S.localOffers) do
         local unlocked=obs.level and obs.level>=o.minLevel and obs.journalFree~=0
         for _,id in ipairs(o.requires or {}) do
             if not S.Evaluate(byId[id],obs) then unlocked=false end
