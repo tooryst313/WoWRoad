@@ -139,6 +139,15 @@ def verify(package, module, route_json, report_path):
             assert(q.observedTurnIns[755].at==time() and q.completedReadStatus~="ok")
             assert(WoWRoadCharacterReport.finalizedAt>at)
         """)
+    conflict, _ = client(empty=True)
+    conflict.execute(b"""
+        C_AddOns={GetAddOnMetadata=function()return "test" end}
+        history[747]=true;send("PLAYER_LOGIN")
+        assert(WoWRoadCharacterReport.addonVersion=="test")
+        history={[752]=true};send("QUEST_LOG_UPDATE");tick()
+        history={};send("PLAYER_LOGOUT")
+        assert(WoWRoadCharacterReport.sections.quests.data.completedStatus~="ok")
+    """)
     unknown, _ = client(empty=True)
     unknown.execute(b"""
         C_QuestLog.GetAllCompletedQuestIDs=function()return nil end

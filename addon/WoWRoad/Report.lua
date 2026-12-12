@@ -90,7 +90,7 @@ local function journal(at, previous, closing)
     -- Later turn-ins remain independent, timestamped positive evidence.
     if data.completedStatus=="ok" then
         completeHistory={data=data.completed,capturedAt=at}
-    elseif closing and completeHistory and completeHistory.capturedAt<=at then
+    elseif completeHistory and completeHistory.capturedAt<=at then
         local known={}
         for _,id in ipairs(completeHistory.data) do known[id]=true end
         local conflicting=false
@@ -99,7 +99,7 @@ local function journal(at, previous, closing)
         end
         if conflicting then
             completeHistory=nil
-        else
+        elseif closing then
             data.completedReadStatus=data.completedStatus
             data.completedCause=data.completedCause or "unavailable-during-exit"
             data.completed=completeHistory.data
@@ -284,6 +284,7 @@ function S.CaptureCharacter(final,event)
     end
     WoWRoadCharacterReport={
         schema="wowroad.character-report/2",
+        addonVersion=nonBlank(read(C_AddOns and C_AddOns.GetAddOnMetadata,"WoWRoad","Version")),
         characterGuid=guid,
         capturedAt=at,
         finalizedAt=final and at or nil,
