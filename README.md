@@ -9,7 +9,7 @@ Python 3.12 et Git suffisent. Préparez le commit Polestar déclaré dans un cac
 ```powershell
 git init --bare work/polestar-cache
 git -C work/polestar-cache fetch --depth 1 https://github.com/Polestar-Guides/polestar.git 5c8ae36b4b91d464b1492b80314ba8ea98f2e59f
-py -3.12 -B tools/package.py --polestar work/polestar-cache --out dist/WoWRoad-0.3.0-rc.5.zip
+py -3.12 -B tools/package.py --polestar work/polestar-cache --out dist/WoWRoad-0.3.0-rc.6.zip
 ```
 
 Le ZIP s’installe sous `_forever_/Interface/AddOns`. Ses quatre dossiers forment un seul addon, avec les modules de navigation chargés à la demande. Fermez WoW pour remplacer `WoWRoad/Route.lua`. La recette d’installation vierge peut utiliser `--empty`. WoWRoad collecte automatiquement le rapport avec ou sans route active. Le jeu enregistre le rapport de chaque personnage à la déconnexion ou lors d’un `/reload`. `/wowroad` affiche le panneau. `/wowroad rapport` permet une actualisation manuelle facultative.
