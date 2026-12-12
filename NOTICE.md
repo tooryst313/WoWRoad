@@ -1,8 +1,12 @@
 # Provenance
 
-WoWRoad réutilise le lecteur passif SillageRoute 0.2.6. Les commits d’extraction indiquent les révisions d’origine et leurs auteurs. Le code de l’addon est sous GPL-3.0-only. Le paquet contient une route d’exemple rédigée pour ce projet.
+WoWRoad réutilise le lecteur passif SillageRoute 0.2.6. Les commits d’extraction indiquent les révisions d’origine et leurs auteurs. Le code de l’addon est sous GPL-3.0-only. La version 1.0.0 du 12 décembre 2026 est livrée sans route personnelle. Le dépôt fournit un exemple indépendant.
 
 Le paquet épingle Polestar au commit `5c8ae36b4b91d464b1492b80314ba8ea98f2e59f`. Il reprend Nav, les cartes dérivées chargées à la demande, GroundSafety, des textures et les parties consultatives de Gear et Rewards. Les crédits et notices d’origine accompagnent le paquet. Les scripts de construction sélectionnent et renomment les modules et retirent les actions de jeu des modules de conseils.
+
+Les adaptations de WoWRoad au 12 décembre 2026 comprennent le renommage des modules, des références et des dépendances, ainsi que l’extraction des parties passives des conseils. Le script `tools/package.py` reproduit ces opérations. Les modules Nav conservent leurs licences GPL-3.0-or-later et leurs crédits. L’exception relative aux guides ne concerne pas ces modules. Les six textures utilisées sont celles du répertoire Media de la révision Polestar indiquée ci-dessous.
+
+[Sources WoWRoad 1.0.0](https://github.com/tooryst313/WoWRoad/tree/v1.0.0) · [Scripts et sources amont](https://github.com/Polestar-Guides/polestar/tree/5c8ae36b4b91d464b1492b80314ba8ea98f2e59f) · [Notices tierces](https://github.com/Polestar-Guides/polestar/blob/5c8ae36b4b91d464b1492b80314ba8ea98f2e59f/THIRD_PARTY.md)
 
 Les crédits de navigation incluent Cillian Berragan et Leffe. Les cartes dérivées publiques épinglées viennent des modules Polestar Nav et portent leur licence déclarée. Les cartes brutes et données privées ne font pas partie des entrées. Les noms et marques du jeu appartiennent à leurs titulaires.
 

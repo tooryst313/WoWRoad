@@ -61,6 +61,10 @@ def rename_nav(source, raw):
 def assemble(polestar, output, example=None, empty=False):
     revision = git(ROOT, "rev-parse", "HEAD").decode().strip()
     local = tracked(ROOT, revision, LOCAL)
+    version = local["VERSION"].decode().strip()
+    toc = local["addon/WoWRoad/WoWRoad.toc"].decode("utf-8-sig").splitlines()
+    if not version or f"## Version: {version}" not in toc:
+        raise ValueError("VERSION et le TOC doivent annoncer la même version")
     upstream = tracked(polestar, POLESTAR, [
         "THIRD_PARTY.md", GEAR_NOTICE, *(f"addon/{name}" for name in NAV), *PASSIVE,
         *(f"addon/Polestar/Media/{name}" for name in ART),
@@ -75,7 +79,7 @@ def assemble(polestar, output, example=None, empty=False):
         files[f"WoWRoad/{name}"] = local[name]
     files["WoWRoad/THIRD_PARTY-POLESTAR.md"] = upstream["THIRD_PARTY.md"]
     files["WoWRoad/LICENSE-GEAR-DATA.txt"] = upstream[GEAR_NOTICE]
-    files["WoWRoad/SOURCE.txt"] = f"WoWRoad {revision}\nPolestar {POLESTAR}\n".encode()
+    files["WoWRoad/SOURCE.txt"] = f"WoWRoad {revision}\nPolestar {POLESTAR}\nVersion {version}\n".encode()
 
     for name, raw in upstream.items():
         path = PurePosixPath(name)
