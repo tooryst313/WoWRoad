@@ -4,9 +4,10 @@ S.Nav = {danger={}}
 function S.Log(message) S.navDiagnostic=message end
 WoWRoadContext = S
 if type(route)~="table" or route.schema~="wowroad.route/1" then return end
-local byId,questTitles = {},{}
+local byId,questTitles,craftRows = {},{},{}
 for _, g in ipairs(route.groups) do
-    for _, list in ipairs({g.objectives, g.craft, g.optionalAccepts or {}}) do
+    for _, o in ipairs(g.craft) do craftRows[#craftRows+1]={group=g.id,row=o} end
+    for _, list in ipairs({g.objectives, g.craft, g.optionalAccepts or {},g.optionalTurnins or {}}) do
         for _, o in ipairs(list) do
             byId[o.id] = o
             if o.questId and (o.kind=="accept" or o.kind=="turnin") and not o.itemRef then
@@ -35,12 +36,18 @@ function S.Open(character)
     }
     S.state = character.routes[key]
     S.state.products = S.state.products or {}
+    S.state.acquired = S.state.acquired or {}
+    S.state.collected = S.state.collected or {}
+    -- Une première lecture des sacs n'est pas un gain, même après reconnexion.
+    S.baselines={}
 end
 
 function S.Restart()
+    if S.dead then return end
     local st=S.state
     st.cursor,st.selected,st.detour=1,nil,nil
     st.groups,st.manual,st.pending,st.products={},{},{},{}
+    st.collected,st.acquired,S.baselines={},{},{}
     S.ResetWaypoints()
     S.Record("reprise",1)
 end
@@ -53,10 +60,70 @@ function S.Record(kind, value)
     if #events > 300 then table.remove(events,1) end
 end
 
+local function observeCollection(o,obs)
+    if o.tracking~="collect" then return end
+    local totals=S.state.collected
+    local record=totals[o.id]
+    if not record then record={count=0};totals[o.id]=record end
+    local n=obs.items[o.item]
+    local before=S.baselines[o.id]
+    if n==nil or (before==nil and record.last~=nil and record.last~=n) then
+        record.partial=true
+    elseif before~=nil and n>before then
+        record.count=record.count+n-before
+    end
+    S.baselines[o.id]=n
+    if n~=nil then record.last=n end
+end
+
+local function watch(o,obs,q)
+    if o.watch=="budget" then
+        local n=obs.items[o.item]
+        if n==nil then return nil,nil,nil,"stock à vérifier" end
+        if n>=o.quantity then return true,nil,nil,"déjà en sac" end
+        local need=(o.quantity-n)*o.unitPrice
+        return obs.copper and obs.copper>=need,obs.copper,need,"cuivres pour le solde"
+    elseif o.watch=="recipe" then
+        return obs.recipes[o.recipe],nil,nil,obs.recipes[o.recipe]==nil and "recette à vérifier" or nil
+    end
+    if S.state.history[o.questId] or (q and q.turned) then return true,nil,nil,"rendue" end
+    if o.watch=="accept" then
+        return q and q.active,nil,nil,(not q or not q.active) and "si proposée" or nil
+    elseif o.watch=="turnin" then
+        return q and q.turned,nil,nil,q and q.ready and "prête à rendre" or "attendre le crédit"
+    end
+    local row=q and q.rows and q.rows[o.index]
+    if (q and q.ready) or (row and row.finished) then return true,nil,nil,"crédit obtenu" end
+    if o.watch=="bag" then
+        local n=obs.items[o.item]
+        if o.includeCredit and n and n<o.quantity then
+            if row and row.need==o.quantity and type(row.count)=="number"
+                and row.count>=0 and row.count%1==0 and row.count<=row.need then
+                return n+row.count>=o.quantity,n+row.count,o.quantity,"sac et crédits"
+            end
+            return nil,n,o.quantity,"en sac · crédit à vérifier"
+        end
+        return n and n>=o.quantity,n,o.quantity,"en sac"
+    end
+    if o.minSkill then
+        local n=obs.skills[o.skill]
+        return n and n>=o.minSkill,n,o.minSkill,"compétence"
+    end
+    if row then return row.finished,row.count,row.need end
+    return q and q.ready,nil,o.quantity,"suivi du journal"
+end
+
 function S.Evaluate(o, obs)
     local done, count, need, note
     local q = (obs.quests or {})[o.questId]
     if S.state.manual[o.id] then return true,nil,nil,"confirmé" end
+    if S.state.acquired[o.id] then return true,nil,nil,"stock déjà observé" end
+    if o.watch then return watch(o,obs,q) end
+    if o.tracking=="collect" then
+        local t=S.state.collected[o.id]
+        local n=t and t.last~=nil and t.count or nil
+        return n and n>=o.quantity,n,o.quantity,t and t.partial and "cumul partiel" or "gains observés"
+    end
     if o.kind=="accept" or o.kind=="turnin" or o.kind=="objective" or (o.kind=="manual" and o.questId) then
         if S.state.history[o.questId] or (q and q.turned) then return true,nil,nil,"rendue" end
         if o.kind=="accept" then
@@ -67,7 +134,10 @@ function S.Evaluate(o, obs)
             if q and q.ready==true then return true,nil,nil,"prête à rendre" end
         elseif q then
             local row=q.rows and q.rows[o.index]
-            if row then done,count,need=row.finished,row.count,row.need end
+            if row then
+                done,count,need=row.finished,row.count,row.need
+                if done==nil and count and need and need>0 then done=count>=need end
+            end
             if q.ready then done=true end
         end
     elseif o.kind=="level" then count,need=obs.level,o.quantity
@@ -89,7 +159,7 @@ function S.Evaluate(o, obs)
         end
     elseif o.kind=="item" or o.kind=="product" then
         count,need=obs.items[o.item],o.quantity
-        if o.recipe and S.state.products[o.id] then done=true;note="produit déjà observé" end
+        if o.recipe and S.state.products[o.id] then return true,nil,nil,"produit déjà observé" end
         if o.recipe and not done and (count or 0)<need then
             local parts={}
             for _,m in ipairs(o.materials) do
@@ -125,9 +195,16 @@ local function localOffers(cursor,pos)
         if S.state.groups[g.id]~="skipped" then
             for _,o in ipairs(g.optionalAccepts or {}) do
                 local p=o.point
-                if (not p and i==cursor) or (p and pos and pos.map==p.uiMapId and S.Arrived(p,pos)) then
+                -- An optional-only stop is passed immediately. Keep its nearby
+                -- offers visible during departure, without changing the route target.
+                local nearby=i<cursor and #g.objectives==0 and p and pos and pos.map==p.uiMapId
+                    and not p.z and S.Distance(pos,S.World(p))<=115
+                if nearby or ((not p or o.showInGroup) and i==cursor) or (p and pos and pos.map==p.uiMapId and S.Arrived(p,pos)) then
                     offers[#offers+1]=o
                 end
+            end
+            if i==cursor then
+                for _,o in ipairs(g.optionalTurnins or {}) do offers[#offers+1]=o end
             end
         end
     end
@@ -135,6 +212,11 @@ local function localOffers(cursor,pos)
 end
 
 function S.OffersChanged()
+    if S.watchCraftPosition then
+        local position=S.Position()
+        if (position and not S.craftPosition) or (S.craftPosition and not position)
+            or (position and S.Distance(position,S.craftPosition)>10) then return true end
+    end
     if not S.watchOffers then return false end
     local nextOffers=localOffers(S.state.cursor,S.Position())
     if #nextOffers~=#S.localOffers then return true end
@@ -142,11 +224,69 @@ function S.OffersChanged()
     return false
 end
 
+local function available(o,obs)
+    for _,id in ipairs(o.requires or {}) do
+        if not S.Evaluate(byId[id],obs) then return false end
+    end
+    local q=o.questId and obs.quests[o.questId]
+    if o.watch=="credit" or o.watch=="turnin" then
+        if not (q and q.active) then return false end
+        if o.watch=="turnin" and q.ready==false then return false end
+    elseif o.watch=="accept" and not (q and q.active) then
+        if o.recipe and obs.recipes[o.recipe] then return false end
+        if o.minLevel and (not obs.level or obs.level<o.minLevel) then return false end
+        if o.minSkill and (obs.skills[o.skill] or 0)<o.minSkill then return false end
+        if obs.journalFree==0 then return false end
+    end
+    return true
+end
+
+local function trackCraft(current,obs)
+    local st=S.state
+    S.craftHere,S.pendingRows={},{}
+    S.craftPosition,S.watchCraftPosition=obs.position,false
+    for _,entry in ipairs(craftRows) do
+        local o=entry.row
+        local here=current and current.id==entry.group
+        if here or st.groups[entry.group]=="done" or st.pending[o.id] then
+            observeCollection(o,obs)
+            if (o.tracking=="acquire" or o.watch=="budget") and (obs.items[o.item] or 0)>=o.quantity then
+                st.acquired[o.id]=st.acquired[o.id] or obs.at
+            end
+            local done=S.Evaluate(o,obs)
+            if done and o.kind=="product" then st.products[o.id]=st.products[o.id] or obs.at end
+            local visible=available(o,obs)
+            st.pending[o.id]=visible and not done or nil
+            if st.pending[o.id] then S.pendingRows[#S.pendingRows+1]=o end
+            local carry=false
+            if not here and st.pending[o.id] then
+                -- Les offres réapparaissent au retour sur le lieu. Le crédit
+                -- d'une quête acceptée reste visible au-delà de son groupe.
+                carry=o.watch=="credit" or o.watch=="turnin"
+                    or (o.kind=="book" and (obs.items[o.item] or 0)>0)
+                    or (o.kind=="item" and not o.recipe and o.skill and
+                        (obs.skills[o.skill] or 0)>0 and obs.items[o.item]==0)
+                if o.watch=="accept" and o.point then
+                    S.watchCraftPosition=true
+                    carry=obs.position and S.Distance(obs.position,S.World(o.point))<=100
+                end
+            end
+            if (here and visible) or carry then S.craftHere[#S.craftHere+1]=o end
+        end
+    end
+    local d=st.detour
+    if d and d.craft and (not st.craft or (byId[d.id] and not st.pending[d.id])) then S.Detour(nil) end
+end
+
 function S.Refresh(obs)
     local st=S.state
     S.obs=obs
     S.rows={}
     S.opportunities={}
+    if S.dead then
+        S.craftHere,S.pendingRows,S.localOffers={},{},{}
+        return route.groups[st.cursor]
+    end
     while route.groups[st.cursor] do
         local g=route.groups[st.cursor]
         local complete=true
@@ -168,51 +308,29 @@ function S.Refresh(obs)
             end
             if covered then complete=true end
         end
-        for _,o in ipairs(g.craft) do
-            if not st.craft or not S.Evaluate(o,obs) then st.pending[o.id]=true
-            elseif o.kind=="product" then st.products[o.id]=st.products[o.id] or obs.at end
-        end
-        if not complete or st.detour then break end
+        if not complete then break end
+        if st.detour then S.Detour(nil) end
         st.groups[g.id]="done"
         st.cursor=st.cursor+1
         st.selected=nil
         S.Record("groupe",g.id)
     end
-    if st.craft then
-        for id in pairs(st.pending) do
-            local o=byId[id]
-            if o and S.Evaluate(o,obs) then
-                if o.kind=="product" then st.products[id]=st.products[id] or obs.at end
-                st.pending[id]=nil
-            end
-        end
-    end
     local current=route.groups[st.cursor]
-    S.craftHere={}
-    local present={}
-    for _,o in ipairs(current and current.craft or {}) do
-        S.craftHere[#S.craftHere+1]=o
-        present[o.id]=true
-    end
-    -- Un livre acquis ou un outil manquant reste pertinent après son groupe.
-    for id in pairs(st.pending) do
-        local o=byId[id]
-        if o and not present[id] and ((o.kind=="book" and (obs.items[o.item] or 0)>0)
-            or (o.kind=="item" and not o.recipe and o.skill and (obs.skills[o.skill] or 0)>0 and obs.items[o.item]==0)) then
-            S.craftHere[#S.craftHere+1]=o
-        end
-    end
+    trackCraft(current,obs)
     local previous=route.groups[st.cursor-1]
     S.watchOffers=(current and current.optionalAccepts) or (previous and previous.optionalAccepts)
     S.localOffers=localOffers(st.cursor,obs.position)
     for _,o in ipairs(S.localOffers) do
-        local unlocked=obs.level and obs.level>=o.minLevel and obs.journalFree~=0
+        local q=obs.quests[o.questId]
+        local unlocked
+        if o.kind=="turnin" then unlocked=q and (q.active or q.ready)
+        else unlocked=obs.level and obs.level>=o.minLevel and obs.journalFree~=0 end
         for _,id in ipairs(o.requires or {}) do
             if not S.Evaluate(byId[id],obs) then unlocked=false end
         end
         if unlocked and not S.Evaluate(o,obs) then
             S.opportunities[#S.opportunities+1]=o
-            S.rows[o.id]={}
+            S.rows[o.id]={optional=true}
         end
     end
     local function usable(o)
@@ -234,6 +352,7 @@ function S.Refresh(obs)
 end
 
 function S.Skip()
+    if S.dead then return end
     local st=S.state
     local g=route.groups[st.cursor]
     if g and not st.detour then
@@ -243,6 +362,7 @@ function S.Skip()
 end
 
 function S.Detour(service)
+    if S.dead then return end
     local st=S.state
     st.detour=service
     S.Record(service and "détour" or "reprise",service and service.label or st.cursor)

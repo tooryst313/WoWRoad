@@ -11,27 +11,40 @@ local function text(s)
 end
 
 function S.SkillLines(result,seen)
-    local api=C_SkillInfo or {}
+    local api=type(C_SkillInfo)=="table" and C_SkillInfo or {}
+    if not api.GetNumSkillLines and not api.GetSkillLineInfo then return end
     local count=number(read(api.GetNumSkillLines),0)
-    if not count or not api.GetSkillLineInfo then return end
-    local ok,category=true
-    for i=1,count do
+    if not count or count>65535 or type(api.GetSkillLineInfo)~="function" then return false end
+    local ok,category,listed=true,nil,{}
+    local function inspect(i)
         local line=read(api.GetSkillLineInfo,i)
+        if type(line)~="table" then ok=false;return end
         if get(line,"isHeader") then
             category=text(get(line,"name"))
             if get(line,"isCollapsed")~=false then ok=false end
         else
             local id=number(get(line,"skillID"),1)
             local rank=number(get(line,"rank"),0)
-            if not id or not rank then ok=false
-            elseif not seen[id] then
-                result[#result+1]={skillId=id,rank=rank,name=text(get(line,"name")),category=category,
+            local cap=number(get(line,"maxRank"),0)
+            if not id or not rank or (cap and rank>cap) then ok=false;return end
+            if not cap or listed[id] then ok=false end
+            listed[id]=true
+            local prior=seen[id]
+            if prior then
+                -- Les deux interfaces peuvent décrire le même métier. Seules
+                -- les valeurs concordantes donnent une mesure du rang.
+                if prior.rank~=rank then prior.rank=nil;ok=false end
+                if prior.maxRank and cap and prior.maxRank~=cap then prior.maxRank=nil;ok=false end
+            else
+                seen[id]={skillId=id,rank=rank,name=text(get(line,"name")),category=category,
                     parentSkillLineId=number(get(line,"parentSkillLineID"),1),
-                    skillLineCategoryId=number(get(line,"skillLineCategoryID"),1),
-                    maxRank=number(get(line,"maxRank"),0)}
-                seen[id]=true
+                    skillLineCategoryId=number(get(line,"skillLineCategoryID"),1),maxRank=cap}
+                result[#result+1]=seen[id]
             end
         end
+    end
+    for i=1,count do
+        if not pcall(inspect,i) then ok=false end
     end
     return ok
 end

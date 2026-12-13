@@ -70,7 +70,7 @@ end
 local function drawObjectives(pos,project,segment,aimPoint,now)
     local pins,outlines,seen={},{},{}
     local group=S.route.groups[S.state.cursor]
-    if group and pos then
+    if group and pos and not S.dead then
         local priority={visited=1,spawn=2,named=3,selected=4}
         local function pin(candidate,selected,single)
             local coords=project(candidate.world)
@@ -197,7 +197,7 @@ local function draw(pos,goal,aimPoint,now)
 end
 
 function S.NavTick(now,showArrow)
-    local aim=S.aim
+    local aim=S.Guidance()
     local pos=S.Position()
     local p=S.Waypoint(aim,pos,now)
     -- La carte reste disponible même si la minimap ou le routeur sont indisponibles.
@@ -259,7 +259,8 @@ function S.NavTick(now,showArrow)
         local nextPoint=points and points[index] or goal
         local facing=S.read(GetPlayerFacing) or 0
         S.arrow.tex:SetRotation(atan2(nextPoint.y-pos.y,nextPoint.x-pos.x)-facing)
-        S.arrow.label:SetText((following and "Sentier Polestar" or (points and "Chemin" or "Direction estimée")).." · "..math.floor(distance(pos,goal)).." yd")
+        local mode=following and "Sentier Polestar" or (points and "Chemin" or "Direction estimée")
+        S.arrow.label:SetText((S.dead and "Corps · " or "")..mode.." · "..math.floor(distance(pos,goal)).." yd")
         S.arrow:Show()
     else
         S.arrow:Hide()

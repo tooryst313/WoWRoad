@@ -74,7 +74,11 @@ function S.Quest(id,active)
                 local text,finished
                 if safe(row) and type(row)=="table" then
                     text,finished=safe(row.text),safe(row.finished)
-                    q.rows[i]={count=safe(row.numFulfilled),need=safe(row.numRequired),finished=finished,text=text}
+                    local count,need=safe(row.numFulfilled),safe(row.numRequired)
+                    if type(count)~="number" or count<0 or count%1~=0 then count=nil end
+                    if type(need)~="number" or need<=0 or need%1~=0 then need=nil end
+                    if type(finished)~="boolean" then finished=nil end
+                    q.rows[i]={count=count,need=need,finished=finished,text=text}
                 else
                     q.rows[i]={}
                 end
@@ -88,7 +92,7 @@ end
 function S.Sample()
     local log=C_QuestLog or {}
     local obs={at=time(),level=read(UnitLevel,"player"),xp=read(UnitXP,"player"),maxXP=read(UnitXPMax,"player"),
-        position=S.Position(),quests={},items={},skills={},recipes={},availability={}}
+        position=S.Position(),copper=read(GetMoney),quests={},items={},skills={},recipes={},availability={}}
     local active,activeCount=S.Journal()
     active=active or {}
     obs.active=active
@@ -157,5 +161,43 @@ function S.ObserveHistory()
     local ids=read(C_QuestLog and C_QuestLog.GetAllCompletedQuestIDs)
     if ids then for _,id in ipairs(ids) do if safe(id) then S.state.history[id]=true end end end
     S.state.historyStatus=ids and "observé" or "inconnu"
+end
+
+-- PLAYER_ALIVE peut aussi signaler le départ du fantôme. Ne reprendre
+-- le guidage qu'après vérification de l'état, y compris au rechargement.
+function S.ObserveLife(event)
+    local ghost=read(UnitIsGhost,"player")
+    local dead=read(UnitIsDeadOrGhost,"player")
+    local body=read(UnitIsDead,"player")
+    local before=S.dead
+    if event=="PLAYER_DEAD" or ghost or dead or body then
+        S.dead=true
+    elseif dead==false or (body==false and ghost==false) or event=="PLAYER_UNGHOST" then
+        S.dead=false
+    end
+    local old=S.corpse
+    S.corpse=nil
+    if S.dead and ghost then
+        local map=read(C_Map and C_Map.GetBestMapForUnit,"player")
+        local frame=map and S.route.frames.forever[tostring(map)]
+        local vector=frame and read(C_DeathInfo and C_DeathInfo.GetCorpseMapPosition,map)
+        if type(vector)=="table" or type(vector)=="userdata" then
+            local x,y=read(vector.GetXY,vector)
+            if not x or not y then x,y=safe(vector.x),safe(vector.y) end
+            if type(x)=="number" and type(y)=="number" and x>=0 and x<=1 and y>=0 and y<=1
+                and (x~=0 or y~=0) then
+                local p={uiMapId=map,x=x*100,y=y*100,frame="forever",source="C_DeathInfo"}
+                local pos=S.Position()
+                if pos and pos.c==frame.c then S.corpse={id="ghost:return",label="Corps",point=p} end
+            end
+        end
+    end
+    if before~=S.dead then S.baselines={} end
+    return before~=S.dead or (old==nil)~=(S.corpse==nil)
+end
+
+function S.Guidance()
+    if S.dead then return S.corpse end
+    return S.aim
 end
 

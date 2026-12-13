@@ -49,7 +49,7 @@ local function title(id)
 end
 local function line(o,row)
     local q=S.obs and S.obs.quests and S.obs.quests[o.questId]
-    local native=q and q.active and q.rows and o.index and q.rows[o.index]
+    local native=o.kind=="objective" and q and q.active and q.rows and o.index and q.rows[o.index]
     local text=native and native.text
     if type(text)~="string" or not text:find("%S") then text=o.label end
     if row.count~=nil and row.need and not text:find("%d+%s*/%s*%d+") then
@@ -62,7 +62,7 @@ end
 local function entries(map,b,aimPoint)
     local group=S.route.groups[S.state.cursor]
     local byQuest,ordered,byPlace,result={},{},{},{}
-    if not group or S.state.detour then return result end
+    if not group or S.state.detour or S.dead then return result end
     local function add(o)
         local row=S.rows[o.id]
         if o.questId and row and not row.done and not row.locked then

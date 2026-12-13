@@ -4,7 +4,7 @@ local routeBox,craftBox,craftCheck,showPending
 local window,position,moving
 local panelWidth,routeHeight,craftHeight,gap=370,298,190,4
 local windowHeight=routeHeight+craftHeight+gap
-local elapsed,dirty,ready=0,false,false
+local elapsed,dirty,ready,leaving=0,false,false,false
 local function label(parent,template,x,y)
     local f=parent:CreateFontString(nil,"OVERLAY",template)
     f:SetPoint("TOPLEFT",parent,"TOPLEFT",x,y);f:SetJustifyH("LEFT")
@@ -83,6 +83,7 @@ local function crop(f,n,height)
     f.child:SetHeight(math.max(1,height))
 end
 local function service(kind)
+    if S.dead then return end
     if S.state.detour then S.Detour(nil)
     else
         local v=S.Near(kind)
@@ -95,7 +96,12 @@ local function rows(f,list,craft)
     local y=0
     for i,o in ipairs(list) do
         local done,count,need,note=S.Evaluate(o,S.obs)
-        local locked=(S.rows[o.id] or {}).locked
+        local state=S.rows[o.id] or {}
+        if state.optional and o.kind=="turnin" then
+            local q=S.obs.quests[o.questId]
+            if not (q and q.ready) then note="vérifier le crédit avant de rendre" end
+        end
+        local locked=state.locked or S.dead
         local prefix=done and "✓ " or (locked and "· " or (o==S.aim and "› " or "○ "))
         local objectiveLabel, nativeCount=o.label,false
         if o.kind=="objective" then
@@ -112,16 +118,21 @@ local function rows(f,list,craft)
                 end
             end
         end
-        local text=prefix..(o.planOrder and o.kind=="accept" and "Facultatif · " or "")..objectiveLabel
+        local text=prefix..(state.optional and "Facultatif · " or "")..objectiveLabel
         if not nativeCount and (need or o.kind=="objective") then text=text.."   "..(count or "?").."/"..(need or o.quantity or "?") end
         if note then text=text.."  ("..note..")" end
         y=row(f,i,y,text,done and {.53,.82,.59} or (locked and {.65,.65,.65} or {1,.94,.79}),function(_,mouse)
             if locked or done or (craft and not S.state.craft) then return end
-            if mouse=="RightButton" and (o.kind=="manual" or done==nil) then
+            if mouse=="RightButton" and ((o.kind=="manual" and not o.watch)
+                or (not craft and done==nil and not state.optional)) then
                 S.state.manual[o.id]=true;S.Record("confirmation",o.id)
-            elseif mouse=="LeftButton" and S.Destination(o) then
-                if craft then S.Detour({id=o.id,label=o.label,point=o.point,craft=true})
-                else S.state.selected=o.id;S.ResetWaypoints(o.id) end
+            elseif mouse=="LeftButton" then
+                if craft then
+                    if o.point then S.Detour({id=o.id,label=o.label,point=o.point,craft=true}) end
+                else
+                    if S.state.detour then S.Detour(nil) end
+                    S.state.selected=o.id;S.ResetWaypoints(o.id)
+                end
             end
             refresh()
         end)
@@ -133,6 +144,9 @@ function S.Paint()
     routeBox.title:SetText(g and (st.cursor.."/"..n.."  "..g.name) or "Parcours terminé")
     local nextGroup=S.route.groups[st.cursor+1]
     routeBox.tip:SetText(st.detour and ("Détour · "..st.detour.label) or (g and (g.instruction~="" and g.instruction or ("Suite · "..(nextGroup and nextGroup.name or "fin"))) or "Niveau et quêtes consignés dans le rapport local."))
+    if S.dead then
+        routeBox.tip:SetText(S.corpse and "Fantôme · retour au corps" or "Guidage suspendu · reprise à la résurrection")
+    end
     routeBox.action:SetText(st.detour and "Reprendre" or "Vendeur")
     routeBox.bags:SetText(S.obs.free==0 and "|cffff7050Sacs pleins|r" or ((S.obs.free or "?").." places libres"..(S.obs.slots and (" / "..S.obs.slots) or "")))
     local objectives={}
@@ -140,19 +154,8 @@ function S.Paint()
     for _,o in ipairs(S.opportunities) do objectives[#objectives+1]=o end
     rows(routeBox,objectives)
     craftCheck:SetChecked(st.craft)
-    local list={}
-    if st.craft then
-        if not showPending then list=S.craftHere end
-    end
-    local pending=0
-    for _,group in ipairs(S.route.groups) do
-        for _,o in ipairs(group.craft) do
-            if S.Pending(o) then
-                pending=pending+1
-                if st.craft and showPending then list[#list+1]=o end
-            end
-        end
-    end
+    local pending=#S.pendingRows
+    local list=st.craft and (showPending and S.pendingRows or S.craftHere) or {}
     craftBox.tip:SetText(st.craft and (showPending and "Objectifs métiers en attente" or (#list==0 and "Aucun objectif métier dans ce groupe." or "Stocks observés dans les sacs")) or "Suivi métiers suspendu")
     craftBox.action:SetText(showPending and "Secteur actuel" or ("En attente ("..pending..")"))
     rows(craftBox,list,true)
@@ -172,6 +175,7 @@ local function build()
     craftBox.title:SetText("Craft");craftCheck=CreateFrame("CheckButton",nil,craftBox,"UICheckButtonTemplate")
     craftCheck:SetSize(24,24);craftCheck:SetPoint("TOPRIGHT",-9,-6)
     craftCheck:SetScript("OnClick",function(self)
+        if S.dead then self:SetChecked(S.state.craft);return end
         S.state.craft=self:GetChecked() and true or false
         if not S.state.craft and S.state.detour and S.state.detour.craft then S.Detour(nil) end
         refresh()
@@ -181,7 +185,7 @@ local function build()
     routeBox.action=button(routeBox,"Vendeur",function() service("vendor") end)
     routeBox.action:SetPoint("BOTTOMLEFT",12,8);routeBox.action:SetSize(144,22)
     routeBox.map=button(routeBox,"Carte",function()
-        local p=S.Destination(S.aim)
+        local p=S.Destination(S.Guidance())
         local open=C_Map and C_Map.OpenWorldMap or OpenWorldMap
         if not p then print("WoWRoad · Aucun repère de destination disponible.")
         elseif open and not InCombatLockdown() then open(p.uiMapId) end
@@ -209,13 +213,13 @@ SlashCmdList.WOWROAD=function(msg)
     elseif msg=="etat" then
         local _,build=S.read(GetBuildInfo)
         local id,canvas=S.WorldCanvas()
-        local point=S.Destination(S.aim)
+        local point=S.Destination(S.Guidance())
         print("WoWRoad · build "..tostring(build).." · "..S.route.name.." r"..S.route.revision..
             " · groupe "..S.state.cursor.." · destination "..(point and point.uiMapId or "—")..
             " · carte "..(canvas and id or "fermée ou indisponible"))
         if S.navDiagnostic then print("WoWRoad · "..S.navDiagnostic) end
     elseif msg=="zone" then
-        local o=S.aim
+        local o=S.Guidance()
         print("WoWRoad · "..(o and o.label or "—").." · contour "..(o and o.contour and #o.contour or 0).." sommets")
     elseif msg=="repartir" then
         print("WoWRoad · /wowroad repartir confirmer pour réinitialiser cette route sur ce personnage.")
@@ -261,25 +265,31 @@ tracker:SetScript("OnEvent",function(_,event,a,b)
             print("WoWRoad · La route active demande un autre profil de personnage.");return
         end
         WoWRoadCharacter=WoWRoadCharacter or {};S.Open(WoWRoadCharacter)
-        S.ObserveHistory();build();ready=true;refresh()
+        S.ObserveHistory();S.ObserveLife(event);build();ready=true;refresh()
     elseif ready then
         if event=="QUEST_TURNED_IN" and type(a)=="number" then S.state.history[a]=true;S.Record(event,a)
         elseif event=="QUEST_ACCEPTED" then S.Record(event,b or a)
-        elseif event=="PLAYER_LOGOUT" then stopMoving();refresh();return
+        elseif event=="PLAYER_LOGOUT" then stopMoving();leaving=true;return
+        elseif event=="PLAYER_LEAVING_WORLD" then leaving=true;return
+        elseif event=="PLAYER_ENTERING_WORLD" then leaving=false;S.baselines={}
         elseif event=="DISPLAY_SIZE_CHANGED" or event=="UI_SCALE_CHANGED" then stopMoving();placeWindow();return end
+        if event=="PLAYER_DEAD" or event=="PLAYER_ALIVE" or event=="PLAYER_UNGHOST" or event=="PLAYER_ENTERING_WORLD" then
+            S.ObserveLife(event)
+        end
         dirty=true
     end
 end)
-for _,event in ipairs({"PLAYER_LOGIN","PLAYER_ENTERING_WORLD","PLAYER_LOGOUT","QUEST_LOG_UPDATE","QUEST_ACCEPTED","QUEST_TURNED_IN","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED","SPELLS_CHANGED","TRADE_SKILL_LIST_UPDATE","PLAYER_LEVEL_UP","PLAYER_XP_UPDATE","ZONE_CHANGED_NEW_AREA","DISPLAY_SIZE_CHANGED","UI_SCALE_CHANGED"}) do
+for _,event in ipairs({"PLAYER_LOGIN","PLAYER_ENTERING_WORLD","PLAYER_LEAVING_WORLD","PLAYER_LOGOUT","PLAYER_MONEY","PLAYER_DEAD","PLAYER_ALIVE","PLAYER_UNGHOST","QUEST_LOG_UPDATE","QUEST_ACCEPTED","QUEST_TURNED_IN","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED","SPELLS_CHANGED","TRADE_SKILL_LIST_UPDATE","PLAYER_LEVEL_UP","PLAYER_XP_UPDATE","ZONE_CHANGED_NEW_AREA","DISPLAY_SIZE_CHANGED","UI_SCALE_CHANGED"}) do
     if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid(event) then tracker:RegisterEvent(event) end
 end
 tracker:SetScript("OnUpdate",function(_,dt)
-    if not ready then return end
+    if not ready or leaving then return end
     elapsed=elapsed+dt
     if elapsed<.25 then return end
     elapsed=0
     local g=S.route.groups[S.state.cursor]
-    if dirty or S.OffersChanged() or (g and g.type=="travel" and S.Arrived(g.objectives[1].point,S.Position())) then
+    if S.ObserveLife() or dirty or (not S.dead and (S.OffersChanged() or
+        (g and g.type=="travel" and S.Arrived(g.objectives[1].point,S.Position())))) then
         dirty=false;refresh()
     end
     S.NavTick(GetTime(),window:IsShown())
