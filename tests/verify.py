@@ -247,7 +247,7 @@ def verify(package, module, route_json, report_path):
 
     durotar = {"c":1, "left":-1962.5, "right":-7250, "top":1808.333, "bottom":-1716.667}
     wide = {**fixture, "frames":{frame:{"1411":durotar} for frame in ("era","forever")}}
-    for scenario in ("testMinimap", "testGeography", "testFlexibleNavigation", "testFlexibleTrace"):
+    for scenario in ("testMinimap", "testGeography", "testFlexibleNavigation", "testFlexibleTrace", "testDynamicWalk"):
         vm, ns = client(route=fixture if scenario == "testMinimap" else wide)
         vm.execute((scenario + "()").encode())
 

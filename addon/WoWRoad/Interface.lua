@@ -104,7 +104,7 @@ local function rows(f,list,craft)
         local locked=state.locked or S.dead
         local prefix=done and "✓ " or (locked and "· " or (o==S.aim and "› " or "○ "))
         local objectiveLabel, nativeCount=o.label,false
-        if o.kind=="objective" then
+        if o.kind=="objective" and (not o.acquisition or note=="journal") then
             -- Même couple quête/indice que S.Evaluate, jamais le suffixe QuestieDB.
             local q=S.obs.quests and S.obs.quests[o.questId]
             local native=q and q.active and q.rows and q.rows[o.index]
@@ -118,13 +118,16 @@ local function rows(f,list,craft)
                 end
             end
         end
+        local confirm=not craft and not locked and S.CanConfirm(o,done,state.optional)
         local text=prefix..(state.optional and "Facultatif · " or "")..objectiveLabel
-        if not nativeCount and (need or o.kind=="objective") then text=text.."   "..(count or "?").."/"..(need or o.quantity or "?") end
+        if not nativeCount and (need or (o.kind=="objective" and not (done and o.acquisition))) then text=text.."   "..(count or "?").."/"..(need or o.quantity or "?") end
         if note then text=text.."  ("..note..")" end
+        if confirm and (o.kind=="accept" or o.kind=="turnin" or o.acquisition or o.watch=="bag") then
+            text=text.." · Clic droit pour confirmer cette ligne"
+        end
         y=row(f,i,y,text,done and {.53,.82,.59} or (locked and {.65,.65,.65} or {1,.94,.79}),function(_,mouse)
             if locked or done or (craft and not S.state.craft) then return end
-            if mouse=="RightButton" and ((o.kind=="manual" and not o.watch)
-                or (not craft and done==nil and not state.optional)) then
+            if mouse=="RightButton" and (confirm or (craft and o.kind=="manual" and not o.watch)) then
                 S.state.manual[o.id]=true;S.Record("confirmation",o.id)
             elseif mouse=="LeftButton" then
                 if craft then

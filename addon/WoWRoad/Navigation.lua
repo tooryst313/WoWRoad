@@ -28,7 +28,7 @@ function S.Near(kind)
 end
 
 local target,job,token,points,index,last,origin=nil,nil,0,nil,1,-100,nil
-local baked,following
+local baked,following,offSince
 local function nearby(pos,p,r)
     return distance(pos,p)<=r and (not p.z or not pos.z or math.abs(pos.z-p.z)<9)
 end
@@ -174,6 +174,41 @@ local function draw(pos,goal,aimPoint)
     drawObjectives(pos,miniPoint,miniSegment,aimPoint)
 end
 
+-- Project onto a short forward window. A crossing or a nearby switchback
+-- must not move us to a distant part of the walk or a different floor.
+local function segmentGap(pos,a,b)
+    local dx,dy=b.x-a.x,b.y-a.y
+    local squared=dx*dx+dy*dy
+    local t=squared>0 and ((pos.x-a.x)*dx+(pos.y-a.y)*dy)/squared or 0
+    t=math.max(0,math.min(1,t))
+    local z=a.z and b.z and (a.z+t*(b.z-a.z))
+    if z and pos.z and math.abs(pos.z-z)>=9 then return math.huge,t end
+    return (pos.x-a.x-t*dx)^2+(pos.y-a.y-t*dy)^2,t
+end
+
+local function resumeWalk(pos,now)
+    local a=points[index-1] or origin
+    local gap=segmentGap(pos,a,points[index])
+    local best,nextIndex=gap,index
+    local ahead=0
+    for i=index+1,math.min(#points,index+5) do
+        local u,v=points[i-1],points[i]
+        local d,t=segmentGap(pos,u,v)
+        local span=sqrt((v.x-u.x)^2+(v.y-u.y)^2)
+        if ahead+t*span>75 then break end
+        -- Prefer the current segment on ties. Require actual forward progress
+        -- and a close match before bypassing a corner.
+        if d<=10*10 and t*span>2 and d+4<best then
+            best,nextIndex=d,i
+        end
+        ahead=ahead+span
+    end
+    index=nextIndex
+    if best<=18*18 then offSince=nil;return false end
+    offSince=offSince or now
+    return best>40*40 or now-offSince>=.75
+end
+
 function S.NavTick(now,showArrow)
     local aim=S.Guidance()
     local pos=S.Position()
@@ -187,7 +222,7 @@ function S.NavTick(now,showArrow)
         token=token+1
         if job and engine then engine.Cancel(job) end
         target,points,job,index,last=key,nil,nil,1,-100
-        baked,following=nil,false
+        baked,following,offSince=nil,false,nil
         if aim and aim.path then
             baked={}
             for _,pt in ipairs(aim.path) do baked[#baked+1]=S.World(pt) end
@@ -219,10 +254,13 @@ function S.NavTick(now,showArrow)
         end
         if following then points=baked else goal=baked[1] end
     end
-    if not following and engine and not job and now-last>=4 and (not points or distance(pos,origin)>45) then
+    while points and index<#points and nearby(pos,{c=pos.c,x=points[index].x,y=points[index].y,z=points[index].z},following and 6 or 10) do index=index+1 end
+    local deviated=not following and points and not job and resumeWalk(pos,now)
+    if not following and engine and not job and now-last>=4 and (not points or deviated) then
         token=token+1
         local serial=token
-        last,origin=now,pos
+        last,origin,offSince=now,pos,nil
+        if deviated then points,index=nil,1 end
         local from={map=pos.c,x=pos.x,y=pos.y,z=pos.z}
         local to={map=goal.c,x=goal.x,y=goal.y,z=goal.z}
         job=engine.Find(pos.c,from,to,function(line)
@@ -232,7 +270,6 @@ function S.NavTick(now,showArrow)
             end
         end,{profile=S.faction,style="balanced",walkLevel=S.obs.level})
     end
-    while points and index<#points and nearby(pos,{c=pos.c,x=points[index].x,y=points[index].y,z=points[index].z},following and 6 or 10) do index=index+1 end
     if showArrow~=false then
         local nextPoint=points and points[index] or goal
         local facing=S.read(GetPlayerFacing) or 0

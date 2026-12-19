@@ -90,6 +90,60 @@ elseif cas=="lectureV1" then
     assert(S.state.cursor==6)
     history[99411]=true;sync()
     assert(S.state.cursor==7 and not S.aim)
+elseif cas=="acquisitions" or cas=="annexes" or cas=="manuel" then
+    -- Same object, separate proofs. No active quest for the side delivery.
+    stock[12]=cas=="annexes" and 2 or 1
+    local panel=login()
+    assert(S.state.cursor==1 and not S.Evaluate(S.byId.normal,S.obs))
+    assert(S.obs.items[12]==stock[12] and S.byId.get.acquisition and not S.byId.useItem.acquisition)
+    if cas~="manuel" then
+        if stock[12]==1 then
+            assert(not S.state.acquired.get)
+            stock[12]=2;sync("BAG_UPDATE_DELAYED")
+        end
+        assert(S.state.acquired.get and not S.rows.find.done and not S.state.history[301])
+    end
+    -- No observed acceptance. The item cannot stand in for it.
+    assert(text(panel,1):find("Clic droit"))
+    press(panel.buttons[1],"RightButton")
+    assert(S.state.manual.find and not S.state.manual.normal and S.state.cursor==1)
+    active[302]={line(1,2)}
+    sync()
+    if cas=="manuel" then
+        assert(S.state.cursor==2)
+        press(panel.buttons[1],"RightButton")
+        assert(S.state.manual.get and not S.state.manual.give)
+    end
+    assert(S.state.cursor==3 and not S.rows.give.done and not S.rows.give.locked)
+    if cas~="manuel" then assert(S.state.acquired.get and S.state.acquired.collect) end
+    stock[12]=0;S.Open(WoWRoadCharacter);sync("BAG_UPDATE_DELAYED")
+    assert(S.Evaluate(S.byId.get,S.obs) and not S.rows.give.done)
+    if cas=="manuel" then
+        assert(not S.rows.collect.done)
+        press(panel.buttons[2],"RightButton")
+        assert(not S.state.manual.collect)
+        active[302][1]=line(1,3)
+        stock[12]=2;sync("BAG_UPDATE_DELAYED")
+        assert(not S.state.acquired.collect and S.rows.collect.done==nil)
+        stock[12]=0
+        active[302][1]={text="Objet",numFulfilled=2,numRequired=2,finished=false}
+        sync()
+        assert(S.rows.collect.done)
+    end
+    assert(S.state.cursor==3 and not S.state.history[301])
+    if cas=="annexes" then
+        history[301]=true;sync("QUEST_TURNED_IN",301)
+    else
+        press(panel.buttons[1],"RightButton")
+        assert(not S.state.history[301] and S.state.manual.give)
+    end
+    active[303]={line(0,1)}
+    stock[12]=2;sync("BAG_UPDATE_DELAYED")
+    assert(S.state.cursor==4 and not S.rows.useItem.done)
+    press(panel.buttons[1],"RightButton")
+    assert(S.state.cursor==4 and not S.state.manual.useItem)
+    active[303]={line(1,1)};sync()
+    assert(S.state.cursor==5)
 elseif cas=="candidate" then
     -- Le banc fournit seulement les preuves principales, sans accepter aucune
     -- proposition facultative. Ce parcours teste le lecteur et ses verrous.

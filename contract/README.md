@@ -8,13 +8,14 @@ Les points sont datés par leur provenance et exprimés en pourcentages de carte
 
 `WoWRoadCharacterReport` représente l’autre sens de l’échange, au format `wowroad.character-report/2`. Ses sections portent leurs dates et les états `ok`, `partial` ou `unavailable`. Les valeurs absentes restent inconnues. Le rapport ne dépend d’aucun groupe ou profil de route.
 
-## Extensions compatibles de J5.3
+## Suivi des actions de route
 
 Les champs supplémentaires conservent les formes d’action de la V1. Pour une nouvelle étape principale observée, la V1 garde son geste de confirmation sur la ligne `manual`. L’offre distante, le rendu conditionnel et les preuves de métier restent facultatifs. Ils n’apparaissent jamais dans les dépendances principales.
 
 | Ligne | Données et comportement |
 |---|---|
-| `objective` | `questId` et `index` désignent une seule ligne native. Un `quantity` documentaire sert de dénominateur de secours. La valeur courante reste inconnue si le journal ne la fournit pas. |
+| `objective` | `questId` et `index` désignent une seule ligne native. Le champ `quantity` sert de dénominateur de secours. Sans suivi d’acquisition, la valeur courante reste inconnue si le journal ne la fournit pas. |
+| `objective` avec `acquisition = true` | `item` et `quantity` sont des entiers positifs. Le lecteur mémorise l’acquisition par action lorsque les sacs ou le journal confirment la quantité. Les deux compteurs ne s’additionnent pas. |
 | `manual` principal, `watch = bag` | `questId`, `item` et `quantity` entiers positifs. Le stock, la quête prête ou rendue et, avec `index`, la ligne déjà achevée suffisent. Pour une conversion unitaire documentée, `includeCredit = true` additionne le crédit partiel et le stock si le total natif concorde. |
 | `optionalAccepts` | `showInGroup = true` sur une prise avec point étend sa visibilité au groupe courant, sous réserve du niveau, des dépendances et d’une place au journal lorsque la capacité est connue. Ailleurs la proximité s’applique. |
 | `optionalTurnins` | Liste de `turnin` avec point, affichés dans le groupe courant pour les quêtes actives ou prêtes et non rendues. Une prise facultative antérieure peut figurer dans `requires`. |
@@ -24,6 +25,18 @@ Les champs supplémentaires conservent les formes d’action de la V1. Pour une 
 | Craft, `manual`, `watch = accept`, `credit` ou `turnin` | `questId` requis. Une offre peut préciser `minLevel`, `skill` avec `minSkill`, une recette déjà connue qui exclut l’offre et les dépendances principales. Le crédit suit le seuil de compétence, une ligne native ou l’état de quête. Le rendu attend la prise effective et le journal. |
 | Craft, `product` | La première possession de la quantité demandée est mémorisée. Les matériaux et la recette donnent des indications de faisabilité. |
 
-Pour le rapport `wowroad.character-report/2`, un relevé contradictoire à la fermeture rend la section indisponible. Le dernier relevé complet reste daté dans `lastComplete.dataCapturedAt` et séparé dans `lastComplete.data`. Le journal distingue les ID encore lisibles, les objectifs partiels, `lastCompleteActive`, `lastCompleteCompleted` et les événements de rendu. L’XP peut reprendre la dernière mesure datée du même niveau et de la même session sous statut partiel. Une lecture de sortie à `0/0` ne prouve aucune perte d’XP.
+### Acquisitions directes
 
-Le cumul observe les variations nettes des sacs, toutes origines confondues. Il peut manquer un gain immédiatement consommé. Ni l’achat ni la fabrication ne sont attestés par la seule présence de l’objet.
+Le lecteur peut mémoriser l’acquisition dès le groupe de prise, lorsque la quête est active ou après confirmation de la prise requise. L’objet peut donc être acquis avant la visite prévue. Un désaccord entre la quantité du journal et celle de la route appelle une vérification tant que la ligne ou la quête n’est pas achevée. Une acquisition mémorisée reste valable après disparition de l’objet. Elle ne confirme ni la prise de quête, ni l’utilisation de l’objet, ni le rendu. Le lecteur respecte les dépendances de l’action.
+
+Si le journal ne permet pas de trancher, un clic droit sur une ligne principale déverrouillée qui propose la confirmation valide cette seule action. Le lecteur ne crée aucune entrée dans l’historique des quêtes rendues. Les routes sans `acquisition = true` conservent leur mode de suivi.
+
+### Stocks et collecte cumulative
+
+Le stock `watch = bag` s’appuie sur un seul `index` natif éventuel. Le lecteur ne cumule pas les crédits de plusieurs lignes pour un même stock. La collecte cumulative des métiers observe les variations nettes des sacs, toutes origines confondues. Elle peut manquer un gain immédiatement consommé. Ni l’achat ni la fabrication ne sont attestés par la seule présence de l’objet.
+
+## Rapport de personnage
+
+Dans `wowroad.character-report/2`, le dernier relevé complet reste daté dans `lastComplete.dataCapturedAt` et séparé dans `lastComplete.data`. Le journal distingue les ID encore lisibles, les objectifs partiels, `lastCompleteActive`, `lastCompleteCompleted` et les événements de rendu.
+
+Une lecture de sortie à `0/0` ne prouve aucune perte d’XP. Si la mesure est invalide, `identity.data.lastKnownXP` peut conserver la dernière mesure datée de la session. Le lecteur peut reprendre ensemble `level`, `xp` et `xpMax` sous statut `partial` au même niveau, ou à la fermeture si le niveau lu régresse ou manque au relevé final. Dans ce cas, `identity.dataCapturedAt` conserve la date de la mesure. Un niveau supérieur ou un gain non résolu empêche cette reprise. La mesure antérieure ne devient pas l’XP courante du nouveau niveau.

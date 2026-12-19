@@ -467,9 +467,20 @@ local function preserve(key,current,previous,fragile,invalidXP)
     end
 end
 
-local function experience(at,level)
+local function experience(at,level,closing)
     local xp,xpMax=integer(read(UnitXP,"player"),0),integer(read(UnitXPMax,"player"),1)
-    if level and sessionXP and level~=sessionXP.level then session.xpChanged=true end
+    if level and sessionXP then
+        -- Une lecture de sortie peut revenir au niveau précédent, même
+        -- avec une barre apparemment valide. Ne jamais remplacer la mesure.
+        if level<sessionXP.level then return nil,nil end
+        if level>sessionXP.level then
+            session.xpChanged=true
+            -- Le niveau peut changer avant la mise à jour des deux compteurs.
+            if xp==sessionXP.xp and xpMax==sessionXP.xpMax then return nil,nil end
+        elseif closing and (xpMax~=sessionXP.xpMax or (xp and xp<sessionXP.xp)) then
+            return nil,nil
+        end
+    end
     if not level or not xp or not xpMax or xp>=xpMax or (session.nextLevel and level~=session.nextLevel) then
         return nil,nil
     end
@@ -490,22 +501,27 @@ function S.CaptureCharacter(final,event)
     local faction=read(UnitFactionGroup,"player")
     if race=="Skyborne" and faction then race="Skyborne"..faction end
     local level=integer(read(UnitLevel,"player"),1)
-    local xp,xpMax=experience(at,level)
+    local closing=final or event=="PLAYER_LEAVING_WORLD"
+    local xp,xpMax=experience(at,level,closing)
     local name=read(UnitName,"player")
     local realm=nonBlank(read(GetRealmName))
     local _,build,_,interface=read(GetBuildInfo)
     local copper=integer(read(GetMoney),0)
     local previous=WoWRoadCharacterReport
     local old=type(previous)=="table" and previous.characterGuid==guid and previous.sections or {}
-    local closing=final or event=="PLAYER_LEAVING_WORLD"
     local invalidXP=xp==nil
     local lastKnownXP
     if invalidXP then
         -- lastComplete peut provenir d'une autre session. Une XP mémorisée
         -- reste datée et ne vaut que pour son propre niveau.
         lastKnownXP=sessionXP
-        if lastKnownXP and not session.xpChanged and level==lastKnownXP.level and lastKnownXP.capturedAt<=at then
-            xp,xpMax=lastKnownXP.xp,lastKnownXP.xpMax
+        if lastKnownXP and not session.xpChanged and lastKnownXP.capturedAt<=at then
+            -- Toujours reprendre le triplet entier, daté de cette session.
+            -- Un niveau supérieur ou un gain non résolu interdit le repli.
+            if level==lastKnownXP.level or (closing and level and level<lastKnownXP.level)
+                or (final and not level) then
+                level,xp,xpMax=lastKnownXP.level,lastKnownXP.xp,lastKnownXP.xpMax
+            end
         end
     end
     local sections={
@@ -548,7 +564,13 @@ end
 local function observeChange(event,id)
     if event=="PLAYER_STARTED_MOVING" then session.moving,session.moved=true,true
     elseif event=="PLAYER_LEVEL_UP" then
-        session.nextLevel,session.xpChanged=integer(safe(id),1),true
+        local nextLevel=integer(safe(id),1)
+        -- PLAYER_XP_UPDATE peut avoir déjà livré la nouvelle barre.
+        if nextLevel and sessionXP and nextLevel<=sessionXP.level then return end
+        session.nextLevel,session.xpChanged=nextLevel,true
+        if nextLevel and integer(read(UnitLevel,"player"),1)==nextLevel then
+            experience(time(),nextLevel)
+        end
     elseif event=="PLAYER_XP_UPDATE" then
         session.xpChanged=true
         experience(time(),integer(read(UnitLevel,"player"),1))

@@ -55,6 +55,29 @@ def fixture():
         ])
 
 
+def delivery_fixture():
+    sample = fixture()
+    spot = sample["groups"][0]["objectives"][0]["point"]
+    source = dict(spot, ref="Object:10")
+    npc = dict(spot, ref="Npc:11", x=44.5)
+    ref = "Item:12"
+    def objective(key, quest, **extra):
+        return row(key, "objective", source, questId=quest, index=1, quantity=2, originId="Item:1",
+                   refs=[ref], indexEvidence=[dict(index=1, ref=ref, quantity=2)], spawns=[source], **extra)
+    def group(key, *steps):
+        return dict(id=key, type="camp", name=key, instruction="", craft=[], objectives=list(steps))
+    sample["groups"] = [
+        group("supply",row("find","accept",source,questId=301,minLevel=1,alternatives=[npc]),
+              row("normal","accept",source,questId=302,minLevel=1)),
+        group("pickup",objective("get",301,requires=["find"],acquisition=True,item=12)),
+        group("return",row("give","turnin",npc,questId=301,requires=["find","get"]),
+              objective("collect",302,requires=["normal"],acquisition=True,item=12)),
+        group("use",row("useItem","objective",npc,questId=303,index=1,quantity=1,refs=[ref],
+                      originId="Object:1",requires=["give"]))]
+    validate(sample)
+    return sample
+
+
 def invalid_cases(sample):
     changes = [
         (0,"craft",1,dict(tracking="stock?")),
@@ -140,7 +163,9 @@ def main():
             for case in cases:
                 simulate(package, runtime, sample, case)
             simulate(package, runtime, departing, "visite")
-            print(runtime.__name__, len(cases) + 1, "scénarios réussis")
+            for scenario in ("acquisitions", "annexes", "manuel"):
+                simulate(package, runtime, delivery_fixture(), scenario)
+            print(runtime.__name__, len(cases) + 4, "scénarios réussis")
             if args.route:
                 data = json.loads(args.route.read_bytes())
                 route = data.get("route", data)

@@ -670,3 +670,43 @@ function checkContext()
     assert(s.recipes.retained and #list==1 and list[1].recipeId==100 and list[1].reagentsRetained)
     assert(list[1].reagents[1].options[1].itemId==2589 and calls==0)
 end
+
+function testDynamicWalk()
+    send('PLAYER_LOGIN')
+    local point={uiMapId=1411,frame='era',x=45,y=69}
+    local goal=ns.World(point)
+    local function at(d,side,z)
+        return {x=goal.x-120+d,y=goal.y+(side or 0),z=z or 1,c=goal.c,map=1411}
+    end
+    local angle
+    ns.Position=function() return pos end
+    ns.arrow.tex.SetRotation=function(_,v) angle=v end
+    ns.aim={id='walk',kind='arrive',point=point}
+    local function tick(time,d,side,z)
+        pos=at(d,side,z); ns.NavTick(time); return #destinations
+    end
+    local first=tick(0,0)
+    destinations[first].callback({at(0),at(15),at(60),at(120)})
+    assert(tick(.25,0)==first)
+    assert(tick(2,30)==first and math.abs(angle)<.001,'ne pas rebrousser chemin vers le point dépassé')
+    assert(tick(10,48)==first and math.abs(angle)<.001,'progression sans recalcul après 45 yards')
+    assert(tick(11,54,22)==first and tick(11.25,54,0)==first,'écart bref')
+    assert(tick(12,65,21)==first and tick(12.5,65,21)==first,'temporisation')
+    assert(tick(12.75,65,21)==first+1,'écart persistant')
+    assert(tick(13,66,21)==first+1,'une seule demande en vol')
+    destinations[first+1].callback({at(65,21),at(100,21),at(120)})
+    assert(tick(14,71,75)==first+1,'délai de quatre secondes')
+    assert(tick(16.75,71,75)==first+2,'recalcul si écart majeur')
+    local obsolete=destinations[first+2]
+    ns.aim={id='other',kind='arrive',point=point}
+    assert(tick(17,0)==first+3,'changement de destination immédiat')
+    obsolete.callback({at(71,75),at(120)})
+    tick(17.25,0)
+    assert(ns.arrow.label.text:find('Direction estimée',1,true))
+    destinations[first+3].callback({at(0),at(0,30),at(40,30,30),at(40,0,30),at(120,0,30)})
+    tick(17.5,40)
+    assert(math.abs(angle)>1,'ne pas rejoindre un étage supérieur')
+    assert(tick(21,40)==first+4,'réévaluer un étage incompatible')
+    assert(calls==0)
+    print('REPRISE DYNAMIQUE OK')
+end

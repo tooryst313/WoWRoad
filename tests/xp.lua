@@ -78,18 +78,79 @@ xp,maximum=0,400
 zero=event("PLAYER_LOGOUT")
 assert(zero.status=="ok" and zero.data.xp==0 and zero.dataCapturedAt==time())
 
--- L'XP du niveau précédent est un historique, jamais une barre du nouveau niveau.
-for _,level in ipairs({3,5}) do
-    lvl,xp,maximum=4,179,400
-    local at=event("PLAYER_LOGIN").dataCapturedAt
-    lvl,xp,maximum=level,0,0
-    for _,signal in ipairs({"PLAYER_LEAVING_WORLD","PLAYER_LOGOUT"}) do
-        local changed=event(signal)
-        unknown(changed)
-        local earlier=changed.data.lastKnownXP
-        assert(changed.data.level==level and earlier.level==4 and earlier.xp==179 and earlier.capturedAt==at)
-    end
+-- Un niveau supérieur sans mesure valide ne peut hériter de la barre précédente.
+lvl,xp,maximum=4,179,400
+local at=event("PLAYER_LOGIN").dataCapturedAt
+lvl,xp,maximum=5,0,0
+for _,signal in ipairs({"PLAYER_LEAVING_WORLD","PLAYER_LOGOUT"}) do
+    local changed=event(signal)
+    unknown(changed)
+    local earlier=changed.data.lastKnownXP
+    assert(changed.data.level==5 and earlier.level==4 and earlier.xp==179 and earlier.capturedAt==at)
 end
+
+-- En sortie, aucune lecture rétrograde ne peut remplacer le triplet daté.
+-- Deux niveaux, une barre précédente encore lisible, une sortie sans niveau,
+-- une fausse remise à zéro, un seuil contradictoire et une capture immédiate.
+for _,bad in ipairs({{3,0,0},{3,70,300},{0,0,0},{4,0,400},{4,199,500}}) do
+    lvl,xp,maximum=4,179,400
+    local before=event("PLAYER_LOGIN").dataCapturedAt
+    lvl,xp,maximum=bad[1],bad[2],bad[3]
+    event("PLAYER_LEAVING_WORLD")
+    local saved=event("PLAYER_LOGOUT")
+    retained(saved,before,179)
+    assert(saved.data.level==4 and saved.lastComplete.data.level==4)
+end
+
+-- La nouvelle barre prime dès l’événement d’XP, avant le prochain OnUpdate.
+for _,value in ipairs({0,35}) do
+    lvl,xp,maximum=3,295,300
+    event("PLAYER_LOGIN")
+    send("PLAYER_LEVEL_UP",4)
+    lvl,xp,maximum=4,value,400
+    t=t+2;send("PLAYER_XP_UPDATE")
+    local updated=time()
+    lvl,xp,maximum=3,0,0
+    local saved=event("PLAYER_LOGOUT")
+    retained(saved,updated,value)
+    assert(saved.data.level==4)
+end
+
+-- Les événements de montée et de gain peuvent arriver dans les deux ordres.
+-- Si le triplet est déjà cohérent, ne pas attendre la capture périodique.
+for _,gainFirst in ipairs({true,false}) do
+    lvl,xp,maximum=3,295,300
+    event("PLAYER_LOGIN")
+    lvl,xp,maximum=4,9,400
+    t=t+2
+    if gainFirst then send("PLAYER_XP_UPDATE") end
+    send("PLAYER_LEVEL_UP",4)
+    local updated=time()
+    lvl,xp,maximum=3,0,0
+    local saved=event("PLAYER_LOGOUT")
+    retained(saved,updated,9)
+    assert(saved.data.level==4)
+end
+
+-- Si la montée est annoncée mais que le client renvoie encore l’ancienne
+-- barre, refuser de la présenter comme celle du niveau supérieur.
+lvl,xp,maximum=3,288,300
+event("PLAYER_LOGIN")
+send("PLAYER_LEVEL_UP",4)
+lvl=4
+unknown(event("PLAYER_LEAVING_WORLD"))
+xp,maximum=0,0
+unknown(event("PLAYER_LOGOUT"))
+
+-- Une montée réellement observée à la sortie et un dernier gain sont valides.
+lvl,xp,maximum=3,266,300
+event("PLAYER_LOGIN")
+send("PLAYER_LEVEL_UP",4)
+lvl,xp,maximum=4,0,400
+local gained=event("PLAYER_LEAVING_WORLD")
+assert(gained.status=="ok" and gained.data.level==4 and gained.data.xp==0)
+xp=37
+assert(event("PLAYER_LOGOUT").data.xp==37)
 
 -- La mesure d'XP reste utilisable même si une autre donnée d'identité manque.
 lvl,xp,maximum=1,20,400

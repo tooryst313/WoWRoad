@@ -4,12 +4,24 @@ S.Nav = {danger={}}
 function S.Log(message) S.navDiagnostic=message end
 WoWRoadContext = S
 if type(route)~="table" or route.schema~="wowroad.route/1" then return end
+-- Only explicit acquisition rows have a durable inventory proof. The
+-- quest ID links steps, it does not establish that the quest is in the log.
+local pickups,hasPickup={},{}
+local function pickup(o)
+    return o.kind=="objective" and o.acquisition==true
+        and type(o.item)=="number" and o.item>0 and o.item%1==0
+        and type(o.quantity)=="number" and o.quantity>0 and o.quantity%1==0
+end
 local byId,questTitles,craftRows = {},{},{}
 for _, g in ipairs(route.groups) do
     for _, o in ipairs(g.craft) do craftRows[#craftRows+1]={group=g.id,row=o} end
     for _, list in ipairs({g.objectives, g.craft, g.optionalAccepts or {},g.optionalTurnins or {}}) do
         for _, o in ipairs(list) do
             byId[o.id] = o
+            if pickup(o) then
+                pickups[#pickups+1]=o
+                hasPickup[o.questId]=true
+            end
             if o.questId and (o.kind=="accept" or o.kind=="turnin") and not o.itemRef then
                 questTitles[o.questId]=o.label:gsub("^Prends? ",""):gsub("^Prendre ",""):gsub("^Rends? ",""):gsub("^Rendre ",""):gsub(" — .*$","")
             end
@@ -113,11 +125,49 @@ local function watch(o,obs,q)
     return q and q.ready,nil,o.quantity,"suivi du journal"
 end
 
+-- Never sum a stock and its journal mirror. A count can be ahead of
+-- 'finished' on the same event. Only trust it for the documented quantity.
+local function acquired(o,obs,q)
+    local item,quantity=o.item,o.quantity
+    local row=q and q.active and q.rows and q.rows[o.index]
+    if q and (q.ready or (row and row.finished)) then return true,nil,nil,"crédit obtenu" end
+    if row and row.need and row.need~=quantity then
+        return nil,row.count,row.need,"quantité à vérifier"
+    end
+    local n=(obs.items or {})[item]
+    if type(n)~="number" or n<0 or n%1~=0 then n=nil end
+    local count=row and row.count
+    if row and row.need==quantity and type(count)=="number" and count>=0 and count%1==0 and count<=quantity then
+        if count==quantity then return true,count,quantity,"crédit obtenu" end
+        if n==nil or n<count then return false,count,quantity,"journal" end
+    end
+    if n==nil then return nil,nil,quantity,"sacs à vérifier" end
+    return n>=quantity,n,quantity,"en sac"
+end
+
+function S.CanConfirm(o,done,optional)
+    if done or optional then return false end
+    if o.kind=="manual" and not o.watch then return true end
+    if o.watch then return done==nil end
+    if hasPickup[o.questId] and (o.kind=="accept" or o.kind=="turnin") then
+        local q=S.obs.quests[o.questId]
+        return not (q and q.active)
+    end
+    if pickup(o) then
+        local q=S.obs.quests[o.questId]
+        return done==nil or not (q and q.active)
+    end
+    return done==nil
+end
+
 function S.Evaluate(o, obs)
     local done, count, need, note
     local q = (obs.quests or {})[o.questId]
     if S.state.manual[o.id] then return true,nil,nil,"confirmé" end
-    if S.state.acquired[o.id] then return true,nil,nil,"stock déjà observé" end
+    if S.state.acquired[o.id] then
+        if pickup(o) then return true,o.quantity,o.quantity,"acquisition confirmée" end
+        return true,nil,nil,"stock déjà observé"
+    end
     if o.watch then return watch(o,obs,q) end
     if o.tracking=="collect" then
         local t=S.state.collected[o.id]
@@ -126,6 +176,7 @@ function S.Evaluate(o, obs)
     end
     if o.kind=="accept" or o.kind=="turnin" or o.kind=="objective" or (o.kind=="manual" and o.questId) then
         if S.state.history[o.questId] or (q and q.turned) then return true,nil,nil,"rendue" end
+        if pickup(o) then return acquired(o,obs,q) end
         if o.kind=="accept" then
             done=q and q.active
             if obs.level and o.minLevel>obs.level then note="niveau "..o.minLevel.." requis · rendre les quêtes disponibles" end
@@ -278,6 +329,31 @@ local function trackCraft(current,obs)
     if d and d.craft and (not st.craft or (byId[d.id] and not st.pending[d.id])) then S.Detour(nil) end
 end
 
+-- A pickup may happen before the planned visit, including while the
+-- player is at the acceptance step with no visible quest. Remember the
+-- item, never the acceptance or hand-in. Do not credit unrelated future
+-- tasks that happen to require the same item.
+local function observePickups(obs,current)
+    local st=S.state
+    local here={}
+    for _,o in ipairs(current.objectives) do
+        if o.kind=="accept" or pickup(o) then here[o.questId]=true end
+    end
+    for _,o in ipairs(pickups) do
+        local q=obs.quests[o.questId]
+        if not st.acquired[o.id] and not st.manual[o.id] and not st.history[o.questId] then
+            local relevant=here[o.questId] or (q and q.active)
+            for _,id in ipairs(o.requires or {}) do
+                local previous=byId[id]
+                if previous.kind=="accept" and previous.questId==o.questId and st.manual[id] then
+                    relevant=true
+                end
+            end
+            if relevant and acquired(o,obs,q) then st.acquired[o.id]=obs.at end
+        end
+    end
+end
+
 function S.Refresh(obs)
     local st=S.state
     S.obs=obs
@@ -289,6 +365,7 @@ function S.Refresh(obs)
     end
     while route.groups[st.cursor] do
         local g=route.groups[st.cursor]
+        observePickups(obs,g)
         local complete=true
         for _,o in ipairs(g.objectives) do
             local done,count,need,note=S.Evaluate(o,obs)
@@ -297,7 +374,7 @@ function S.Refresh(obs)
                 if not S.Evaluate(byId[id],obs) then locked=true end
             end
             S.rows[o.id]={done=done,count=count,need=need,note=note,locked=locked}
-            if not done then complete=false end
+            if not done or (locked and pickup(o)) then complete=false end
         end
         -- Un passage déjà dépassé est attesté par les quêtes du secteur desservi.
         if g.type=="travel" and route.groups[st.cursor+1] then
