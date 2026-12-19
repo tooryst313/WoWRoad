@@ -195,11 +195,13 @@ function testMinimap()
     for x=35,55 do objective.spawns[#objective.spawns+1]=point(x,53) end
     -- Le bord horizontal passe par le centre, avec ses deux sommets hors du rayon.
     objective.contour={{25,50},{65,50},{65,75},{25,75}}
-    ns.route.groups[1].objectives={objective}
+    local other={id="mini-788-2",questId=788,kind="objective",index=2,point=point(45,45),label="Second objectif"}
+    ns.route.groups[1].objectives={objective,other}
     pos=ns.World(center)
     Minimap:SetSize(200,200)
     C_Minimap={GetViewRadius=function()return 100 end}
-    active[788]={{text="Objectif de recette",finished=false,numFulfilled=0,numRequired=1}}
+    active[788]={{text="Objectif de recette",finished=false,numFulfilled=0,numRequired=1},
+        {text="Second objectif",finished=false,numFulfilled=0,numRequired=1}}
     send("PLAYER_LOGIN");tick()
 
     local function shown(handles)
@@ -219,11 +221,10 @@ function testMinimap()
         end
     end
     local pins=shown(Minimap.textures)
-    assert(#pins==22,"tous les repères projetés sont visibles, y compris au-delà de 16")
+    assert(#pins==1 and ns.aim==objective,"seule la destination active est visible")
     assert(not pinAt(objective.spawns[1],pins),"phase incompatible")
     assert(not pinAt(objective.spawns[2],pins),"hors rayon")
-    local visited=assert(pinAt(center,pins))
-    assert(visited.texture:find("ring%.tga$") and visited.vertexColor[1]==.65,"repère visité")
+    assert(not pinAt(center,pins) and ns.ObjectiveGeometry(objective).points[1].visitedAt,"visite mémorisée sans repère")
     local selected=assert(pinAt(point(45,53),pins))
     assert(selected.texture:find("pin%.tga$") and selected.drawLayer[2]==2 and selected.vertexColor[1]==1,"repère sélectionné")
     local outlines=shown(Minimap.lines)
@@ -233,9 +234,18 @@ function testMinimap()
         and close(a[4],-100) and close(b[4],-100),"côté découpé aux bords de la minimap")
     assert(ns.arrow:IsShown())
 
+    C_Minimap.GetViewRadius=function()return 15 end
+    tick()
+    assert(#shown(Minimap.textures)==0 and ns.arrow:IsShown(),"aucun substitut quand la cible est hors champ")
+    C_Minimap.GetViewRadius=function()return 100 end
     SlashCmdList.WOWROAD("");tick()
     assert(not ns.arrow:IsShown(),"la flèche reste masquée tant que le panneau est fermé")
-    assert(#shown(Minimap.textures)==22,"les repères restent visibles quand seul le panneau est masqué")
+    assert(pinAt(point(45,53),shown(Minimap.textures))==selected,"repère réutilisé même panneau masqué")
+    active[788][1].finished=true
+    send("QUEST_LOG_UPDATE");tick()
+    pins=shown(Minimap.textures)
+    assert(ns.state.cursor==1 and ns.aim==other and #pins==1 and pinAt(other.point,pins)==selected,
+        "le repère suit le changement d'objectif dans le groupe")
     active[788]=nil
     send("QUEST_TURNED_IN",788);tick()
     assert(ns.state.cursor==2,"objectif terminé")
@@ -359,18 +369,12 @@ function testGeography()
     pos=ns.World(a);ns.Position=function()return pos end;ns.aim=x
     C_Minimap={GetViewRadius=function()return 100 end}
     ns.NavTick(600)
-    assert(visible(Minimap.textures)==21,'21 points visibles distincts pour deux objectifs')
-    local count=#Minimap.textures
-    local grey,gold=0,0
-    for _,pin in ipairs(Minimap.textures) do
-        if pin.shown and pin.vertexColor[1]==.65 then grey=grey+1 end
-        if pin.shown and pin.vertexColor[1]==1 then gold=gold+1 end
-    end
-    assert(grey>0 and gold>0,'visités et destination distingués')
+    assert(#ns.ObjectiveGeometry(x).points==21 and #ns.ObjectiveGeometry(other).points==2)
+    assert(visible(Minimap.textures)==1 and Minimap.textures[1].vertexColor[1]==1,'une cible malgré les points partagés')
     C_Minimap.GetViewRadius=function()return 30 end
     ns.NavTick(602)
     assert(visible(Minimap.lines,true)>=1,'segment du contour hors sommets')
-    assert(#Minimap.textures==count,'réutilisation des textures')
+    assert(#Minimap.textures==1,'réutilisation de la texture')
     C_CVar={GetCVarBool=function()return true end};GetPlayerFacing=function()return math.pi/2 end
     ns.NavTick(603);assert(visible(Minimap.lines,true)>=1,'rotation')
     ns.rows[x.id].done=true;ns.rows[other.id].locked=true;ns.aim=nil;ns.NavTick(604)
@@ -383,14 +387,16 @@ function testGeography()
     request.callback(nil)
     t=606;ns.NavTick(t)
     assert(#destinations==n and not ns.arrow.shown,'pas de route refusée pendant le délai')
+    assert(visible(Minimap.textures)==0,'aucun repère pendant le refus')
     t=625;ns.NavTick(t);assert(#destinations==n+1,'nouvelle tentative après délai')
-    -- Tester une charge supérieure au plus gros groupe réel sans limite de 16.
+    assert(visible(Minimap.textures)==1,'retour du repère après le délai')
+    -- La limite d'affichage ne réduit jamais le nombre de candidats.
     local dense={id='test-dense',kind='objective',point=a,spawns={}}
     for i=1,800 do dense.spawns[i]=p(44.5+(i%40)*.02,68.5+math.floor(i/40)*.02) end
     g.objectives={dense};ns.rows={[dense.id]={done=false}};ns.aim=dense
     C_Minimap.GetViewRadius=function()return 100 end
     ns.NavTick(630)
-    assert(visible(Minimap.textures)==801,'801 points distincts en champ large')
+    assert(#ns.ObjectiveGeometry(dense).points==801 and visible(Minimap.textures)==1,'801 candidats, un seul repère')
     local world=ns.World;local projections=0
     ns.World=function(...)projections=projections+1;return world(...)end
     local start=os.clock()
@@ -398,9 +404,9 @@ function testGeography()
     local ms=(os.clock()-start)*10
     ns.World=world
     assert(projections<=100,'aucune reprojection de tous les spawns')
-    assert(#Minimap.textures==801,'pas de nouvelle texture par tick')
+    assert(#Minimap.textures==1 and #ns.ObjectiveGeometry(dense).points==801,'texture et candidats conservés')
     assert(calls==0)
-    print('GEOGRAPHIE OK ; pins 21 puis 801 ; ms/tick stub dense',ms,'projections',projections,'actions',calls)
+    print('GEOGRAPHIE OK ; 801 candidats, 1 repère ; ms/tick stub dense',ms,'projections',projections,'actions',calls)
     return ms
 end
 
@@ -441,16 +447,26 @@ function testFlexibleTrace()
     local d=ns.Distance(aw,bw)
     local function at(delta)return {c=aw.c,map=aw.map,x=mid.x+(bw.x-aw.x)*delta/d,y=mid.y+(bw.y-aw.y)*delta/d} end
     pos=at(-10);ns.Position=function()return pos end
+    Minimap:SetSize(200,200)
+    C_Minimap={GetViewRadius=function()return 100 end}
+    local function markerAt(target)
+        local pin=Minimap.textures[1]
+        local anchor=pin.anchors[1]
+        return #Minimap.textures==1 and pin.shown and math.abs(anchor[4]-(100+pos.y-target.y))<1e-6
+            and math.abs(anchor[5]-(-100+target.x-pos.x))<1e-6
+    end
     ns.NavTick(100);local first=destinations[#destinations]
-    assert(first.to.y==aw.y)
+    assert(first.to.y==aw.y and markerAt(aw))
     pos=at(5);ns.NavTick(101);local second=destinations[#destinations]
     assert(second~=first and second.to.y==bw.y,'nouvelle demande Nav sans atteindre A')
+    assert(markerAt(bw),'le repère passe de A à B sans visite')
     first.callback({{x=pos.x,y=pos.y},{x=aw.x,y=aw.y}})
     ns.NavTick(101.25)
     assert(ns.arrow.label.text:find('Direction estimée',1,true),'rappel obsolète ignoré')
     second.callback({{x=pos.x,y=pos.y},{x=bw.x,y=bw.y}})
     ns.NavTick(101.5)
     assert(ns.arrow.label.text:find('Chemin',1,true))
+    assert(markerAt(bw),'le tracé ne remplace pas la destination')
     local mark
     for _,f in ipairs(widgets) do if rawget(f,'entry') and f.shown and f.entry.selected then mark=f end end
     assert(mark and math.abs(mark.entry.x-.462)<.00001,'repère sélectionné suit la nouvelle destination')
