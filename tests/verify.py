@@ -64,8 +64,8 @@ def verify(package, module, route_json, report_path):
     script_files = {folder: list(scripts(package, folder)) for folder in FOLDERS}
     assert all(files and set(files) <= members for files in script_files.values())
 
-    def client(route=None, empty=False):
-        vm = module.LuaRuntime(encoding=None)
+    def client(route=None, empty=False, runtime=module):
+        vm = runtime.LuaRuntime(encoding=None)
         ns = vm.table()
         vm.execute((ROOT / "tests/client.lua").read_bytes(), ns)
         for file in script_files["WoWRoad"]:
@@ -247,7 +247,7 @@ def verify(package, module, route_json, report_path):
 
     durotar = {"c":1, "left":-1962.5, "right":-7250, "top":1808.333, "bottom":-1716.667}
     wide = {**fixture, "frames":{frame:{"1411":durotar} for frame in ("era","forever")}}
-    for scenario in ("testMinimap", "testGeography", "testFlexibleNavigation", "testFlexibleTrace", "testDynamicWalk"):
+    for scenario in ("testMinimap", "testGeography", "testFlexibleNavigation"):
         vm, ns = client(route=fixture if scenario == "testMinimap" else wide)
         vm.execute((scenario + "()").encode())
 
@@ -264,6 +264,20 @@ def verify(package, module, route_json, report_path):
                   for i,step in enumerate(steps)]}
     vm, ns = client(route=lifecycle)
     vm.execute(b"testMapLifecycle()")
+
+    from lupa import lua51
+    craft = dict(id="learn", kind="skill", label="Apprendre", point=dict(site, x=43), skill=393, quantity=1)
+    detour = {**lifecycle, "groups":[dict(lifecycle["groups"][0], craft=[craft])]}
+    navigation = ("testFlexibleTrace", "testDynamicWalk", "testCombatNavigation", "testNavigationDetour",
+                  "testNavigationFrames", "testNavigationRecovery", "testNavigationProgress", "testNavigationAltitude",
+                  "testNavigationTrail", "testTraceGapCombat", "testTraceGapFree",
+                  "testTraceGapReturn", "testTraceGapLateAnswer", "testTraceGapEdges")
+    for runtime in (module, lua51):
+        for scenario in navigation:
+            vm, ns = client(route=detour if scenario == "testNavigationDetour" else wide, runtime=runtime)
+            vm.execute((scenario + "()").encode())
+        print(runtime.__name__, len(navigation), "scénarios de continuité du tracé réussis")
+
     vm, ns = client(route=fixture)
     vm.execute(b"testEquipment()")
 

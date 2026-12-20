@@ -140,11 +140,13 @@ C_Container.GetContainerItemInfo=failed
 GetProfessions=failed
 for _,event in ipairs({"PLAYER_LEAVING_WORLD","PLAYER_LOGOUT"}) do
     local out=record(event)
-    unavailable(out.professions)
-    unavailable(out.bags)
+    assert(out.professions.readReason=="profession-read-failed")
+    assert(out.bags.readReason=="container-read-failed")
     assert(out.bags.lastComplete.data[1].count==9)
     assert(out.professions.lastComplete.data[1].rank==4)
     for _,key in ipairs({"bags","professions"}) do
+        assert(out[key].readStatus=="unavailable" and out[key].status=="ok")
+        assert(out[key].source=="session-snapshot" and out[key].dataCapturedAt==fresh[key].dataCapturedAt)
         assert(out[key].lastComplete.dataCapturedAt==fresh[key].dataCapturedAt)
     end
 end

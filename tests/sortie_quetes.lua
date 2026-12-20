@@ -202,4 +202,67 @@ start()
 send("QUEST_ACCEPTED",1,22)
 send("QUEST_REMOVED",22)
 currentEmpty(step("PLAYER_LOGOUT"))
+
+-- Les identifiants restent lisibles à la fermeture, les objectifs
+-- disparaissent. Restaurer les lignes ensemble, à leur date réelle.
+start({[30]={line(3)},[31]={line(1)}})
+ready[30]=true
+seen=step("QUEST_LOG_UPDATE").activeCapturedAt
+active[30],active[31],ready[30],maximum={},{},false,0
+for _,event in ipairs({"PLAYER_LEAVING_WORLD","PLAYER_LOGOUT"}) do
+    data=step(event)
+    assert(data.activeStatus=="ok" and data.activeSource=="session-snapshot")
+    assert(data.activeReadStatus=="partial" and data.activeCause=="objectives-unavailable-during-exit")
+    assert(data.activeCapturedAt==seen and data.activeTotal==2 and data.activeVisible==2)
+    assert(data.active[1].readyForTurnIn and data.active[2].objectives[1].fulfilled==1)
+    assert(data.lastPartialActive.capturedAt==time() and data.lastPartialActive.data[1].objectivesPartial)
+end
+
+-- Une lecture finale exploitable prime, même après un premier échec.
+seen=start({[32]={line(1)}}).activeCapturedAt
+C_QuestLog.GetNumQuestLogEntries=nil
+data=step("PLAYER_LEAVING_WORLD")
+assert(data.activeReadStatus=="unavailable" and data.activeCause=="journal-read-failed")
+assert(data.activeSource=="session-snapshot" and data.activeCapturedAt==seen)
+C_QuestLog.GetNumQuestLogEntries=original.GetNumQuestLogEntries
+active[32]={line(2)}
+data=step("PLAYER_LOGOUT")
+assert(data.activeStatus=="ok" and not data.activeSource and data.activeCapturedAt==time())
+assert(data.active[1].objectives[1].fulfilled==2)
+
+-- Un progrès partiel interdit de ressusciter une ancienne liste,
+-- y compris si la seconde lecture échoue entièrement.
+start({[33]={line(1)},[34]={line(1)}})
+active[33],active[34]={line(2)},{}
+data=step("PLAYER_LEAVING_WORLD")
+assert(data.activeStatus=="partial" and data.active[1].objectives[1].fulfilled==2)
+C_QuestLog.GetNumQuestLogEntries=nil
+absent(step("PLAYER_LOGOUT"))
+
+-- Un changement non relu, même sans doublon d'ID, invalide l'instantané.
+for _,event in ipairs({"QUEST_LOG_UPDATE","QUEST_REMOVED","QUEST_ACCEPTED","QUEST_TURNED_IN"}) do
+    start({[35]={line(1)}})
+    send(event,35)
+    C_QuestLog.GetNumQuestLogEntries=nil
+    absent(step("PLAYER_LOGOUT"))
+end
+
+-- Un rechargement du même personnage réinitialise les preuves de session.
+seen=start({[36]={line(2)}}).activeCapturedAt
+C_QuestLog.GetNumQuestLogEntries=nil
+step("PLAYER_LOGIN")
+data=step("PLAYER_LOGOUT")
+absent(data)
+assert(data.lastCompleteActive.capturedAt==seen)
+
+-- GUID illisible à la sortie, aucune nouvelle interrogation du joueur.
+seen=start({[37]={line(3)}},{[38]=true}).activeCapturedAt
+local reads=0
+for k in pairs(C_QuestLog) do C_QuestLog[k]=function()reads=reads+1 end end
+guid=nil
+data=step("PLAYER_LOGOUT")
+assert(reads==0 and data.activeSource=="session-snapshot" and data.activeCapturedAt==seen)
+assert(data.activeCause=="player-unavailable" and data.active[1].objectives[1].fulfilled==3)
+assert(data.completedSource=="session-snapshot" and data.completedCapturedAt==seen and data.completed[1]==38)
+assert(data.activeCapacitySource=="session-snapshot" and data.activeCapacity==20)
 assert(calls==0)

@@ -39,4 +39,30 @@ Le stock `watch = bag` s’appuie sur un seul `index` natif éventuel. Le lecteu
 
 Dans `wowroad.character-report/2`, le dernier relevé complet reste daté dans `lastComplete.dataCapturedAt` et séparé dans `lastComplete.data`. Le journal distingue les ID encore lisibles, les objectifs partiels, `lastCompleteActive`, `lastCompleteCompleted` et les événements de rendu.
 
+### Fraîcheur à la fermeture
+
+Chaque rubrique distingue la vérification (`checkedAt`) de la mesure (`dataCapturedAt`). `finalizedAt` date la fermeture du rapport. `captureEvent` identifie son déclencheur. La validité dépend de la couverture et des changements observés depuis la mesure, sans seuil d’âge arbitraire.
+
+| État | Usage |
+|---|---|
+| `ok`, source `direct` | La lecture complète et cohérente prime. Les contrôles de sortie écartent les faux zéros et les listes amputées. |
+| `ok`, source `session-snapshot` | La lecture de sortie a échoué. Les valeurs et la date proviennent du dernier relevé complet du même personnage depuis le dernier `PLAYER_LOGIN`. `readStatus` et, s’il existe, `readReason` décrivent la tentative de sortie. |
+| `partial` | Seules les informations effectivement couvertes sont utilisables. Une liste partielle ne suffit pas à exclure un apprentissage. |
+| `retained`, `lastComplete` isolé ou `legacyByProfession` | Archive datée. Une ancienne observation ne devient pas une preuve de session au rechargement. |
+| `unavailable` | Pas de mesure courante fiable. `fallbackBlocked = unresolved-change` indique un changement non résolu. |
+
+Une demande de déconnexion ou de fermeture déclenche au plus une capture anticipée. Une annulation maintient le suivi des événements. Les changements de sacs, d’argent et de compétences font déjà l’objet d’une lecture immédiate. Un événement non résolu invalide le secours concerné jusqu’à une nouvelle lecture complète. Aucun relevé périodique au repos.
+
+Pour les quêtes, consulter séparément `activeSource`, `activeCapturedAt`, `activeReadStatus`, `activeCause` et leurs équivalents `completed*`. Les objectifs peuvent être repris ensemble si aucune ligne lisible, aucun changement non résolu et aucun écart d’effectif ne contredit le relevé. Les rendus observés gardent leur propre date.
+
+Les livres de recettes restent partiels. Avec `knowledgeVersion = 1`, `byProfession` réunit les apprentissages observés pour ce personnage, y compris lors de sessions précédentes. La liste `learned` du sommet reprend le dernier livre. Chaque recette garde son `capturedAt` et ses composants leur `reagentsCapturedAt`. Les rangs valides des compétences sont prioritaires, avec `rankSource` et `rankCapturedAt`. Un plafond nul dans un livre ne prouve aucun rang.
+
+La source `known-recipes` indique une reprise sans consultation pendant cette session. Les livres et lignes hérités portent `previousSession = true`. Une consultation partielle actualise seulement les lignes lues. Une réponse explicite `learned = false` retire la recette, y compris sous la clé du métier parent ou enfant. Une ligne absente ou illisible ne change rien.
+
+Un changement de métier non résolu à la sortie suspend les connaissances concernées dans `pendingByProfession` jusqu’à une lecture complète. La disparition du métier ou une régression confirmée du rang ou du plafond entre mesures de compétences cohérentes écarte le livre dans `legacyByProfession`. Un réapprentissage ne réactive pas ces archives. Pour la transition depuis J6.5, seules les recettes datées de la dernière consultation d’un livre archivé à la reconnexion sont reprises après vérification du métier et des rangs dans les deux rapports. Les autres archives restent exclues.
+
+La quantité de pierres de foyer peut provenir des sacs déjà parcourus. `countSource`, `countCapturedAt`, `bindSource` et `bindCapturedAt` séparent la possession de la destination.
+
+### Expérience
+
 Une lecture de sortie à `0/0` ne prouve aucune perte d’XP. Si la mesure est invalide, `identity.data.lastKnownXP` peut conserver la dernière mesure datée de la session. Le lecteur peut reprendre ensemble `level`, `xp` et `xpMax` sous statut `partial` au même niveau, ou à la fermeture si le niveau lu régresse ou manque au relevé final. Dans ce cas, `identity.dataCapturedAt` conserve la date de la mesure. Un niveau supérieur ou un gain non résolu empêche cette reprise. La mesure antérieure ne devient pas l’XP courante du nouveau niveau.

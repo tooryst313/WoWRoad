@@ -109,10 +109,64 @@ local function pet()
     return info,info.family and info.name and info.level and info.spellsStatus=="ok"
 end
 
-local function hearthstone()
-    local place=text(read(GetBindLocation))
-    local count=number(read(C_Item and C_Item.GetItemCount or GetItemCount,6948,false),0)
-    if place or count then return {destination=place,ordinaryCount=count},place and count end
+-- La destination et la quantité ne changent pas nécessairement ensemble.
+-- Entre BAG_UPDATE_DELAYED et OnUpdate, les sacs peuvent être plus récents.
+local function hearthstone(at,bags,session,closing,invalidXP,noPlayer,section,before)
+    local place,count
+    if not noPlayer then
+        place=text(read(GetBindLocation))
+        count=number(read(C_Item and C_Item.GetItemCount or GetItemCount,6948,false),0)
+    end
+    local known=session.hearthstone
+    if known and place and place~=known.data.destination then session.changed.hearthstone=true end
+    local bindAt,countAt,source,bindSource=at,at,"direct","direct"
+    local readStatus=place and count and "ok" or (place or count) and "partial" or "unavailable"
+    if (closing or invalidXP) and (count==nil or count==0) then
+        if bags.status=="ok" then
+            local total=0
+            for _,item in ipairs(bags.data) do
+                if item.itemId==6948 then total=total+item.count end
+            end
+            if count~=total or (invalidXP and bags.source=="session-snapshot") then
+                if count==0 then readStatus="partial" end
+                count,countAt,source=total,bags.dataCapturedAt,"bags"
+            end
+        elseif count==0 and (invalidXP or (known and known.data.ordinaryCount>0)) then
+            count,readStatus=nil,place and "partial" or "unavailable"
+        end
+    end
+    if closing and known and known.dataCapturedAt<=at then
+        if not place and not session.changed.hearthstone then
+            place,bindAt,bindSource=known.data.destination,known.data.bindCapturedAt,"session-snapshot"
+        end
+        if not count and not session.changed.bags then
+            count,countAt,source=known.data.ordinaryCount,known.data.countCapturedAt,"session-snapshot"
+        end
+    end
+    local data=(place or count) and {destination=place,ordinaryCount=count,
+        bindCapturedAt=place and bindAt,bindSource=place and bindSource,
+        countCapturedAt=count and countAt,countSource=count and source}
+    local result=section(at,place and count and "ok" or data and "partial" or "unavailable",data)
+    if data then result.dataCapturedAt=math.min(bindAt,countAt) end
+    if result.status=="ok" then
+        if readStatus=="ok" then
+            session.hearthstone=result
+            session.changed.hearthstone=nil
+        else
+            result.source,result.readStatus="session-snapshot",readStatus
+            if bindSource=="direct" and source=="bags" and bags.source=="direct" then result.source="bags" end
+            if bindSource=="direct" and source=="bags" then
+                session.hearthstone=result
+                session.changed.hearthstone=nil
+            end
+        end
+    elseif before then
+        if before.status=="ok" and not before.retained then
+            result.lastComplete={data=before.data,dataCapturedAt=before.dataCapturedAt,source=before.source}
+        else result.lastComplete=before.lastComplete end
+        if result.lastComplete then result.lastCompleteStatus="stale" end
+    end
+    return result
 end
 
 local function flights(at,old)
@@ -188,7 +242,160 @@ local function materials(trade,id)
     return result,status
 end
 
-local function recipes(at,old)
+local function recipeRank(rank,cap)
+    if number(rank,0) and number(cap,1) and rank<=cap then return rank,cap end
+end
+
+local function recipeSkill(book,professions)
+    if professions.retained or professions.status=="unavailable" then return end
+    local parent
+    for _,skill in ipairs(professions.data or {}) do
+        if skill.skillId==book.professionId then return skill end
+        if skill.skillId==book.baseProfessionId or skill.skillId==book.parentProfessionId
+            or skill.parentSkillLineId==book.professionId then parent=skill end
+    end
+    return parent
+end
+
+local function recipeIndex(book)
+    local result={}
+    for _,entry in ipairs(book and book.learned or {}) do
+        if type(entry)=="table" and number(entry.recipeId,1) then result[entry.recipeId]=entry end
+    end
+    return result
+end
+
+local function recipeList(entries)
+    local list={}
+    for _,entry in pairs(entries) do list[#list+1]=entry end
+    table.sort(list,function(a,b)return a.recipeId<b.recipeId end)
+    return list
+end
+
+local function mergeBooks(current,older)
+    if not older then return current end
+    local merged=recipeIndex(older)
+    for id,row in pairs(recipeIndex(current)) do merged[id]=row end
+    current.learned=recipeList(merged)
+    return current
+end
+
+-- Seul byProfession fournit des preuves positives à WoWPex. Les archives
+-- invalidées ne doivent jamais rejoindre les apprentissages d'un nouveau métier.
+local function archiveBook(cache,id,book,reason,entries)
+    local copy={}
+    for k,v in pairs(book) do copy[k]=v end
+    copy.rank,copy.maxRank=recipeRank(book.rank,book.maxRank)
+    copy.learned,copy.retained=entries or recipeList(recipeIndex(book)),true
+    copy.invalidated=reason or book.invalidated
+    cache.legacy[id]=mergeBooks(copy,cache.legacy[id])
+end
+
+local function inheritedBook(cache,id,book,untilAt,migration)
+    if not number(id,1) or id~=book.professionId or book.source~="trade-skill"
+        or book.invalidated or not number(book.capturedAt,1) or book.capturedAt>untilAt then return end
+    local copy,uncertain={},{}
+    for k,v in pairs(book) do copy[k]=v end
+    copy.previousSession,copy.retained,copy.learned=true,nil,{}
+    for _,entry in ipairs(book.learned or {}) do
+        -- Une archive J6.5 pouvait réunir plusieurs apprentissages du même
+        -- métier. Seule sa dernière consultation est attribuable avec certitude.
+        if type(entry)=="table" and number(entry.recipeId,1) and number(entry.capturedAt,1)
+            and entry.capturedAt<=book.capturedAt and (not migration or entry.capturedAt==book.capturedAt) then
+            local row={}
+            for k,v in pairs(entry) do row[k]=v end
+            row.previousSession=true
+            copy.learned[#copy.learned+1]=row
+        elseif type(entry)=="table" and number(entry.recipeId,1) then
+            uncertain[#uncertain+1]=entry
+        end
+    end
+    if #copy.learned==0 and #uncertain>0 then return end
+    if #uncertain>0 then archiveBook(cache,id,book,"uncertain-date",uncertain) end
+    return copy
+end
+
+-- J6.5 rangeait aussi les simples reconnexions dans les archives. Ne récupérer
+-- que les livres datés et rattachés au métier des deux côtés de la reconnexion.
+local function compatibleRank(book,skill)
+    if skill and book.rankSource=="professions" and recipeRank(skill.rank,skill.maxRank)
+        and recipeRank(book.rank,book.maxRank) then
+        return skill.rank>=book.rank and skill.maxRank>=book.maxRank
+    end
+end
+
+local function restoreBooks(cache,old,at)
+    local before=old.recipes
+    local data=before and before.data
+    if not data then return end
+    cache.last=data.professionId
+    local untilAt=math.min(at,number(before.checkedAt,1) or at)
+    for id,book in pairs(data.byProfession or {}) do
+        local saved=not before.retained and (before.status=="partial" or before.status=="ok") and not book.retained
+            and inheritedBook(cache,id,book,untilAt)
+        if saved then cache.active[id]=saved else archiveBook(cache,id,book) end
+    end
+    for id,book in pairs(data.pendingByProfession or {}) do
+        local saved=data.knowledgeVersion==1 and inheritedBook(cache,id,book,untilAt)
+        if saved then cache.pending[id]=saved else archiveBook(cache,id,book) end
+    end
+    local prior=old.professions
+    for id,book in pairs(data.legacyByProfession or {}) do
+        local saved=not data.knowledgeVersion and not cache.active[id] and book.retained
+            and before.status=="partial" and prior and prior.status=="ok"
+            and before.source=="previous-observation" and before.retained and number(before.checkedAt,1)
+            and number(prior.dataCapturedAt,1) and prior.dataCapturedAt<=untilAt
+            and book.rankSource=="professions" and book.rankCapturedAt==book.capturedAt
+            and compatibleRank(book,recipeSkill(book,prior)) and inheritedBook(cache,id,book,prior.dataCapturedAt,true)
+        if saved then
+            saved.checkRank=true
+            cache.pending[id]=saved
+        else archiveBook(cache,id,book) end
+    end
+    if data.learned and (not data.professionId or not (data.byProfession or {})[data.professionId]) then
+        archiveBook(cache,data.professionId or "unknown",{professionId=data.professionId,
+            capturedAt=before.dataCapturedAt,learned=data.learned})
+    end
+end
+
+-- Invalider dès la disparition attestée du métier, même si deux changements
+-- surviennent avant la capture regroupée. Une fenêtre partielle ne suffit pas.
+function S.CheckRecipeSkills(session,professions)
+    local cache=session.recipeBooks
+    if not cache or professions.status~="ok" or professions.retained then return end
+    for _,books in ipairs({cache.active,cache.pending}) do
+        for id,book in pairs(books) do
+            local skill=recipeSkill(book,professions)
+            local compatible=compatibleRank(book,skill)
+            if not skill or compatible==false then
+                archiveBook(cache,id,book,skill and "rank-conflict" or "profession-lost")
+                books[id]=nil
+            elseif books==cache.pending and (not book.checkRank or compatible) then
+                book.checkRank=nil
+                local current=cache.active[id]
+                cache.active[id]=current and mergeBooks(current,book) or book
+                books[id]=nil
+            end
+        end
+    end
+end
+
+local function removeObserved(books,prof,base,seen,includeCurrent)
+    for key,book in pairs(books) do
+        local family=book.parentProfessionId or book.baseProfessionId or key
+        if (key~=prof or includeCurrent) and (key==prof or family==base) then
+            local entries=book.learned
+            local n=0
+            for _,row in ipairs(entries) do
+                if not seen[row.recipeId] then n=n+1;entries[n]=row end
+            end
+            for i=#entries,n+1,-1 do entries[i]=nil end
+            if n==0 then books[key]=nil end
+        end
+    end
+end
+
+local function recipes(at,cache,professions)
     local trade=C_TradeSkillUI or {}
     for _,name in ipairs({"IsTradeSkillLinked","IsTradeSkillGuild","IsTradeSkillGuildMember","IsNPCCrafting","IsDataSourceChanging"}) do
         if trade[name] and read(trade[name])~=false then return end
@@ -197,57 +404,144 @@ local function recipes(at,old)
     local ids=read(trade.GetAllRecipeIDs) or read(trade.GetFilteredRecipeIDs)
     if type(ids)~="table" or #ids==0 then return end
     local base,child=read(trade.GetBaseProfessionInfo),read(trade.GetChildProfessionInfo)
-    local prof=number(get(child,"professionID"),1) or number(get(base,"professionID"),1)
-    local byProfession=old and old.byProfession or {}
-    local prior=prof and byProfession[prof] or (not prof and old)
-    local known,observed={},false
-    for _,entry in ipairs(prior and prior.learned or {}) do known[entry.recipeId]=entry end
+    local childId=number(get(child,"professionID"),1)
+    local baseId=number(get(base,"professionID"),1)
+    local parentId=number(get(child,"parentProfessionID"),1)
+    local prof=childId or baseId
+    if not prof then return end
+    local known,older=recipeIndex(cache.active[prof]),recipeIndex(cache.legacy[prof])
+    local pending=cache.pending[prof] and recipeIndex(cache.pending[prof])
+    local seen={}
     for _,raw in ipairs(ids) do
         local id=number(safe(raw),1)
-        if id and (not prof or not trade.IsRecipeInSkillLine or read(trade.IsRecipeInSkillLine,id,prof)) then
+        if id and (not trade.IsRecipeInSkillLine or read(trade.IsRecipeInSkillLine,id,prof)) then
             local info=read(trade.GetRecipeInfo,id)
             local learned=get(info,"learned")
+            if learned==true or learned==false then seen[id]=true end
             if learned==true then
                 local reagents,status=materials(trade,id)
                 local entry={recipeId=id,name=text(get(info,"name")),capturedAt=at,
                     relativeDifficulty=get(info,"relativeDifficulty"),maxTrivialLevel=get(info,"maxTrivialLevel"),
                     canSkillUp=get(info,"canSkillUp"),reagents=reagents,reagentsStatus=status,
                     reagentsCapturedAt=reagents and at}
-                local last=known[id]
+                local last=known[id] or pending and pending[id] or older[id]
                 if status~="ok" and last and last.reagents and (not reagents or last.reagentsStatus=="ok" or last.reagentsRetained) then
                     entry.reagents,entry.reagentsCapturedAt,entry.reagentsRetained=last.reagents,last.reagentsCapturedAt,true
                 end
-                known[id],observed=entry,true
-            elseif learned==false then known[id],observed=nil,true end
+                known[id]=entry
+            elseif learned==false then known[id]=nil end
         end
     end
-    if not observed then return end
-    local list={}
-    for _,entry in pairs(known) do list[#list+1]=entry end
-    table.sort(list,function(a,b)return a.recipeId<b.recipeId end)
-    if prof then
-        local source=get(child,"professionID") and child or base
-        byProfession[prof]={professionId=prof,baseProfessionId=get(base,"professionID"),
-            parentProfessionId=get(child,"parentProfessionID"),profession=get(source,"professionName"),
-            rank=get(source,"skillLevel"),maxRank=get(source,"maxSkillLevel"),capturedAt=at,learned=list}
+    if not next(seen) then return end
+    -- Un même sort peut avoir été relevé sous la clé du parent ou de
+    -- l'enfant. Seules les réponses explicites remplacent les anciennes lignes.
+    local family=parentId or baseId or prof
+    removeObserved(cache.active,prof,family,seen)
+    removeObserved(cache.pending,prof,family,seen,true)
+    removeObserved(cache.legacy,prof,family,seen,true)
+    local source=childId and child or base
+    local book={professionId=prof,baseProfessionId=baseId,
+        parentProfessionId=parentId,profession=text(get(source,"professionName")),
+        source="trade-skill",status="partial",capturedAt=at,learned=recipeList(known)}
+    -- Forever renvoie parfois 0/0 dans la fenêtre. La ligne de compétence
+    -- déjà lue dans cette capture est prioritaire, avec sa propre date.
+    local skill=recipeSkill(book,professions)
+    if skill then
+        book.profession=book.profession or skill.name
+        book.rank,book.maxRank=recipeRank(skill.rank,skill.maxRank)
     end
-    return {professionId=prof,learned=list,byProfession=byProfession}
+    if book.rank then
+        book.rankSource,book.rankCapturedAt="professions",professions.dataCapturedAt
+    else
+        book.rank,book.maxRank=recipeRank(get(source,"skillLevel"),get(source,"maxSkillLevel"))
+        if book.rank then book.rankSource,book.rankCapturedAt="trade-skill",at end
+    end
+    cache.active[prof],cache.last=book,prof
+    return book
 end
 
--- Les fenêtres de taxi et de métier ne sont lisibles que pendant la visite.
--- Garder la date d'observation si la fenêtre disparaît avant la déconnexion.
-function S.CollectContext(sections,old,at,event,section)
-    for name,collect in pairs({pet=pet,hearthstone=hearthstone,talents=talents,flightPaths=flights,recipes=recipes}) do
-        local before=old[name]
-        local data,full
-        if name~="flightPaths" and name~="recipes" or event==nil or event=="PLAYER_LOGIN" or
-            name=="flightPaths" and event=="TAXIMAP_OPENED" or name=="recipes" and event:find("TRADE_SKILL")==1 then
-            data,full=collect(at,before and before.data)
-        end
-        if data then sections[name]=section(at,full and "ok" or "partial",data)
-        elseif before and before.data then
-            sections[name]={status="partial",checkedAt=at,dataCapturedAt=before.dataCapturedAt,
-                data=before.data,retained=true}
-        else sections[name]=section(at,"unavailable") end
+local function recipeSection(at,old,event,session,professions,section)
+    local cache=session.recipeBooks
+    if not cache then
+        cache={active={},legacy={},pending={}}
+        session.recipeBooks=cache
+        restoreBooks(cache,old,at)
     end
+    S.CheckRecipeSkills(session,professions)
+    local direct
+    if not event or event=="PLAYER_LOGIN" or event:find("TRADE_SKILL")==1 then
+        direct=recipes(at,cache,professions)
+    end
+    if direct then S.CheckRecipeSkills(session,professions) end
+    local latest
+    for id,book in pairs(cache.active) do
+        if book.capturedAt>at then
+            archiveBook(cache,id,book,"future-date")
+            cache.active[id]=nil
+        elseif (event=="NO_PLAYER" or not event) and session.changed.professions
+                and book~=direct and not recipeSkill(book,professions) then
+            local pending=cache.pending[id]
+            if pending and pending.checkRank then
+                book.checkRank=true
+                book.rank,book.maxRank=pending.rank,pending.maxRank
+                book.rankSource,book.rankCapturedAt=pending.rankSource,pending.rankCapturedAt
+            end
+            cache.pending[id]=mergeBooks(book,pending)
+            cache.active[id]=nil
+        elseif not latest or book.capturedAt>latest.capturedAt
+                or book.capturedAt==latest.capturedAt and id==cache.last then latest=book end
+    end
+    local legacy=next(cache.legacy) and cache.legacy or nil
+    local pending=next(cache.pending) and cache.pending or nil
+    if not latest and not legacy and not pending then return section(at,"unavailable") end
+    local data={knowledgeVersion=1,legacyByProfession=legacy,pendingByProfession=pending}
+    local result=section(at,"partial",data)
+    if latest then
+        data.professionId,data.learned,data.byProfession=latest.professionId,latest.learned,cache.active
+        result.dataCapturedAt=latest.capturedAt
+        result.source=latest==direct and "trade-skill" or latest.previousSession and "known-recipes" or "session-snapshot"
+    else
+        result.retained,result.source=true,"previous-observation"
+        result.dataCapturedAt=nil
+        for _,books in ipairs({cache.legacy,cache.pending}) do
+            for _,book in pairs(books) do
+                if book.capturedAt and (not result.dataCapturedAt or book.capturedAt>result.dataCapturedAt) then
+                    result.dataCapturedAt=book.capturedAt
+                end
+            end
+        end
+    end
+    if not latest or latest~=direct then result.readStatus="unavailable" end
+    return result
+end
+
+function S.CollectContext(sections,old,at,event,section,session,preserve,closing,invalidXP,noPlayer)
+    local fragile=closing or invalidXP
+    sections.hearthstone=hearthstone(at,sections.bags,session,closing,invalidXP,noPlayer,section,old.hearthstone)
+    for name,collect in pairs({pet=pet,talents=talents}) do
+        local data,full
+        if not noPlayer then data,full=collect() end
+        local known=session[name]
+        if fragile and name=="pet" and data and not data.active and known and known.data.active
+            and not session.changed.pet then data,full=nil,nil end
+        local current=section(at,full and "ok" or data and "partial" or "unavailable",data)
+        preserve(name,current,old[name],closing,invalidXP)
+        sections[name]=current
+    end
+    -- Les fenêtres de taxi et de métier ne sont lisibles que pendant la visite.
+    local before=old.flightPaths
+    local view
+    if not noPlayer and (not event or event=="PLAYER_LOGIN" or event=="TAXIMAP_OPENED") then
+        view=flights(at,before and before.data)
+    end
+    if view then
+        session.flightAt=at
+        sections.flightPaths=section(at,"partial",view)
+    elseif before and before.data then
+        local recent=session.flightAt and session.flightAt<=at
+        sections.flightPaths={status="partial",checkedAt=at,dataCapturedAt=before.dataCapturedAt,
+            data=before.data,retained=not recent,source=recent and "session-snapshot" or "previous-observation",
+            readStatus="unavailable"}
+    else sections.flightPaths=section(at,"unavailable") end
+    sections.recipes=recipeSection(at,old,noPlayer and "NO_PLAYER" or event,session,sections.professions,section)
 end

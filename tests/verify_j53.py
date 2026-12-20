@@ -109,7 +109,7 @@ def invalid_cases(sample):
     return len(changes)
 
 
-REPORT_CASES = ("xp", "sortie_etat", "sortie_metiers", "sortie_quetes")
+REPORT_CASES = ("xp", "sortie_etat", "sortie_metiers", "sortie_quetes", "recettes_session", "rapport_session")
 READER_CASES = ("continuité", "sacs", "quêtes", "compteurs", "vie", "sortie",
                 "zéros", "reconnexion", "journal", "réserve")
 

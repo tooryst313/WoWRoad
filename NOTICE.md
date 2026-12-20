@@ -1,6 +1,6 @@
 # Provenance
 
-WoWRoad réutilise le lecteur passif SillageRoute 0.2.6. Les commits d’extraction indiquent les révisions d’origine et leurs auteurs. Le code de l’addon est sous GPL-3.0-only. La version 1.2.0 du 19 décembre 2026 est construite sans route personnelle. Le dépôt fournit un exemple indépendant.
+WoWRoad réutilise le lecteur passif SillageRoute 0.2.6. Les commits d’extraction indiquent les révisions d’origine et leurs auteurs. Le code de l’addon est sous GPL-3.0-only. La version 1.2.1 du 20 décembre 2026 est construite sans route personnelle. Le dépôt fournit un exemple indépendant.
 
 Le paquet épingle Polestar au commit `5c8ae36b4b91d464b1492b80314ba8ea98f2e59f`. Il reprend Nav, les cartes dérivées chargées à la demande, GroundSafety, des textures et les parties consultatives de Gear et Rewards. Les crédits et notices d’origine accompagnent le paquet. Les scripts de construction sélectionnent et renomment les modules et retirent les actions de jeu des modules de conseils.
 

@@ -1,9 +1,9 @@
 local _, S = ...
 local read, safe = S.read, S.readable
 local turnIns,sessionGuid,completeHistory = {},nil,nil
-local sessionXP,session=nil,{}
+local sessionXP,session=nil,{changed={}}
 local function resetSession(guid)
-    turnIns,completeHistory,sessionGuid,sessionXP,session={},nil,guid,nil,{}
+    turnIns,completeHistory,sessionGuid,sessionXP,session={},nil,guid,nil,{changed={}}
 end
 
 local function integer(value, minimum)
@@ -15,7 +15,8 @@ local function nonBlank(value)
 end
 
 local function section(at, status, data, reason)
-    return {checkedAt=at, dataCapturedAt=data and at or nil, status=status, data=data, reason=reason}
+    return {checkedAt=at, dataCapturedAt=data and at or nil, status=status, data=data, reason=reason,
+        source=data and "direct" or nil}
 end
 
 local function lastComplete(previous, key, fallback)
@@ -32,9 +33,15 @@ local function questRecord(id,record,prior,closing,invalidXP)
     local before=prior and prior.record
     local oldRows=before and before.objectives or {}
     local rows={}
+    -- Un progrès réel, même sur une seule ligne, interdit de rétablir
+    -- l'ensemble du journal précédent. Comparer avant le filtrage J5.
+    local changed=not before or (q.ready and not before.readyForTurnIn)
+        or (q.ready==false and before.readyForTurnIn and q.rows and #q.rows>0)
     for i,row in ipairs(q.rows or {}) do
         local count,need=integer(row.count,0),integer(row.need,1)
         local done,old=row.finished,oldRows[i]
+        if not old or (count and count~=old.fulfilled) or (need and need~=old.required)
+            or (done~=nil and done~=old.finished) then changed=true end
         -- Les compteurs peuvent redevenir nuls alors que les ID restent lisibles.
         -- En jeu, un objet peut réellement être consommé et son compteur diminuer.
         if closing then
@@ -49,7 +56,8 @@ local function questRecord(id,record,prior,closing,invalidXP)
         rows[i]={index=i,text=row.text,finished=done,fulfilled=count,required=need}
     end
     if closing then
-        if #rows<#oldRows or (invalidXP and #rows==0) or (before and before.readyForTurnIn and not q.ready) then
+        if #rows<#oldRows or (invalidXP and #rows==0) or (before and before.readyForTurnIn and not q.ready)
+            or (before and before.readyForTurnIn~=nil and q.ready==nil) then
             q.objectivesPartial=true
         end
         if q.objectivesPartial then
@@ -58,11 +66,12 @@ local function questRecord(id,record,prior,closing,invalidXP)
         end
     end
     return {questId=id,title=safe(record.title),readyForTurnIn=q.ready,
-        objectives=q.rows and rows or nil,objectivesPartial=q.objectivesPartial}
+        objectives=q.rows and rows or nil,objectivesPartial=q.objectivesPartial},changed
 end
 
-local function questCapacity(data,cache,at,closing,visible)
-    local limit=integer(read(C_QuestLog and C_QuestLog.GetMaxNumQuestsCanAccept),1)
+local function questCapacity(data,cache,at,closing,visible,noPlayer)
+    local limit
+    if not noPlayer then limit=integer(read(C_QuestLog and C_QuestLog.GetMaxNumQuestsCanAccept),1) end
     local minimum=math.max(data.activeTotal or 0,visible)
     local previous=cache.capacity
     if limit and limit>=minimum then
@@ -79,20 +88,25 @@ local function questCapacity(data,cache,at,closing,visible)
     end
 end
 
-local function activeQuests(data,session,at,closing,invalidXP)
-    local ok,active,total,incomplete=pcall(S.Journal)
+local function activeQuests(data,session,at,closing,invalidXP,noPlayer)
+    local ok,active,total,incomplete
+    if not noPlayer then ok,active,total,incomplete=pcall(S.Journal) end
     if not ok then active,total=nil,nil end
     data.activeTotal=integer(total,0)
     if not active then
-        questCapacity(data,session,at,closing,0)
+        local snapshot=session.activeSnapshot
+        if snapshot and data.activeTotal and data.activeTotal~=#snapshot.data then session.activeSnapshot=nil end
+        questCapacity(data,session,at,closing,session.activeSnapshot and #session.activeSnapshot.data or 0,noPlayer)
         if data.activeTotal==0 then data.activeTotal=nil end
+        data.activeCause=noPlayer and "player-unavailable" or "journal-read-failed"
         return
     end
     local prior=session.active
     local visible={}
     for id,record in pairs(active) do
         if integer(id,1) then
-            local q=questRecord(id,record,prior[id],closing,invalidXP)
+            local q,changed=questRecord(id,record,prior[id],closing,invalidXP)
+            if changed then session.activeSnapshot=nil end
             visible[#visible+1]=q
             if q.objectivesPartial and closing then data.activeCause="objectives-unavailable-during-exit" end
         else incomplete=true end
@@ -117,17 +131,15 @@ local function activeQuests(data,session,at,closing,invalidXP)
                 break
             end
         end
-        if #visible==0 and (invalidXP or not covered or not session.activeRead) then
-            if covered and session.emptyAt and session.emptyAt<=at and not next(prior) then
-                data.active,data.activeVisible,data.activeCapturedAt={},0,session.emptyAt
-                data.activeStatus,data.activeSource="ok","session-snapshot"
-                return
-            end
-            data.activeTotal,data.activeCause=nil,"empty-during-exit"
-            return
-        end
     end
-    session.emptyAt=covered and #visible==0 and at or nil
+    -- Ne pas remplacer un journal amputé par une ancienne liste d'ID.
+    if not covered or (session.activeSnapshot and #visible~=#session.activeSnapshot.data) then
+        session.activeSnapshot=nil
+    end
+    if closing and #visible==0 and (invalidXP or not covered or not session.activeRead) then
+        data.activeTotal,data.activeCause=nil,"empty-during-exit"
+        return
+    end
     if covered then
         session.activeRead=true
         session.active={}
@@ -141,7 +153,7 @@ local function activeQuests(data,session,at,closing,invalidXP)
     for _,q in ipairs(visible) do
         if q.objectivesPartial then data.activeStatus="partial" end
         local id=q.questId
-        if closing and q.objectivesPartial and prior[id] then
+        if (closing or session.activeSnapshot) and q.objectivesPartial and prior[id] then
             session.active[id]=prior[id]
         else
             session.active[id]={record=q,turnIn=turnIns[id]}
@@ -212,7 +224,7 @@ local function previousPartial(previous,key,fallback)
     return previous[fallback]
 end
 
-local function journal(at, previous, closing, invalidXP)
+local function journal(at, previous, closing, invalidXP, noPlayer)
     -- Réinitialisé par PLAYER_LOGIN et par tout changement de GUID.
     completeHistory=completeHistory or {active={},positive={},rendered={},inherited={},pending={}}
     local session=completeHistory
@@ -232,9 +244,24 @@ local function journal(at, previous, closing, invalidXP)
     end
     local log=C_QuestLog or {}
     local data={activeStatus="unavailable",completedStatus="unavailable",observedTurnIns=turnIns}
-    activeQuests(data,session,at,closing or invalidXP,invalidXP)
+    activeQuests(data,session,at,closing or invalidXP,invalidXP,noPlayer)
+    local snapshot=session.activeSnapshot
+    if data.activeStatus=="ok" and not data.activeSource then
+        session.activeSnapshot={data=data.active,capturedAt=at}
+    elseif closing and data.activeStatus~="ok" and snapshot and snapshot.capturedAt<=at then
+        -- Les ID et compteurs encore lisibles concordent, ou le journal
+        -- est totalement inaccessible. Ne pas redater les objectifs.
+        data.activeReadStatus=data.activeStatus
+        if data.active then data.lastPartialActive={data=data.active,capturedAt=at} end
+        data.active,data.activeCapturedAt=snapshot.data,snapshot.capturedAt
+        data.activeTotal,data.activeVisible=#snapshot.data,#snapshot.data
+        data.activeStatus,data.activeSource="ok","session-snapshot"
+    end
     local previousCompleted=lastComplete(previous,"completed","lastCompleteCompleted")
-    completedQuests(data,session,at,closing,invalidXP,read(log.GetAllCompletedQuestIDs),previousCompleted)
+    local ids
+    if noPlayer then data.completedCause="player-unavailable"
+    else ids=read(log.GetAllCompletedQuestIDs) end
+    completedQuests(data,session,at,closing,invalidXP,ids,previousCompleted)
     if data.activeStatus~="ok" then
         data.lastCompleteActive=lastComplete(previous,"active","lastCompleteActive")
         data.lastPartialActive=previousPartial(previous,"active","lastPartialActive")
@@ -370,10 +397,10 @@ local function equipment(at)
     return section(at,complete and "ok" or "partial",result)
 end
 
-local function position(at, closing)
-    local map=C_Map and integer(read(C_Map.GetBestMapForUnit,"player"),1)
+local function position(at, closing, noPlayer)
+    local map=not noPlayer and C_Map and integer(read(C_Map.GetBestMapForUnit,"player"),1) or nil
     local vector=map and read(C_Map.GetPlayerMapPosition,map,"player")
-    local zone=nonBlank(read(GetRealZoneText))
+    local zone=not noPlayer and nonBlank(read(GetRealZoneText)) or nil
     local x,y
     if vector then x,y=read(function()return vector:GetXY()end) end
     if type(x)=="number" and type(y)=="number" and x>=0 and x<=1 and y>=0 and y<=1
@@ -395,6 +422,7 @@ local function position(at, closing)
     if closing and not session.moved and not session.moving and known.capturedAt<=at then
         data.uiMapId,data.x,data.y,data.zone,data.frame=known.uiMapId,known.x,known.y,known.zone,"forever"
         return {checkedAt=at,dataCapturedAt=known.capturedAt,status="partial",data=data,
+            source="session-snapshot",readStatus=(map or zone) and "partial" or "unavailable",
             reason="Dernière position observée pendant la session"}
     end
     return section(at,"partial",data)
@@ -403,7 +431,7 @@ end
 local function priorSection(old)
     if not old then return end
     if old.status=="ok" and old.data and not old.retained then
-        return {data=old.data,dataCapturedAt=old.dataCapturedAt}
+        return {data=old.data,dataCapturedAt=old.dataCapturedAt,source=old.source}
     end
     return old.lastComplete
 end
@@ -427,12 +455,54 @@ local function diminished(key,rows,previous)
     return false
 end
 
-local function preserve(key,current,previous,fragile,invalidXP)
+local function stockChanged(rows,previous)
+    local remaining=amounts("bags",previous)
+    for _,row in ipairs(rows) do
+        local n=(remaining[row.itemId] or 0)-row.count
+        if n<0 then return true end
+        remaining[row.itemId]=n>0 and n or nil
+    end
+    return next(remaining)~=nil
+end
+
+-- Une ligne nouvelle ou modifiée, même dans une lecture incomplète,
+-- empêche de présenter le relevé précédent comme encore valable.
+local identifiers={professions="skillId",spells="spellId",equipment="slot",talents="nodeId"}
+local function conflicts(key,rows,prior)
+    if key=="pet" then
+        if rows.active~=prior.active or (rows.guid and rows.guid~=prior.guid) then return true end
+        return rows.spells and conflicts("spells",rows.spells,prior.spells or {})
+    end
+    if key=="talents" then
+        local id=rows.specialization and rows.specialization.id
+        if id and id>0 and (not prior.specialization or prior.specialization.id~=id) then return true end
+        rows,prior=rows.learned or {},prior.learned or {}
+    end
+    local field=identifiers[key]
+    if not field and key~="bags" then return false end
+    local index={}
+    local function id(row)
+        if field then return row[field] end
+        return row.bag*65536+row.slot
+    end
+    for _,row in ipairs(prior) do index[id(row)]=row end
+    for _,row in ipairs(rows) do
+        local old=index[id(row)]
+        if not old or row.itemId~=old.itemId or row.count~=old.count or row.entryId~=old.entryId or
+            (key=="professions" and not row.rank) or
+            (row.rank and row.rank~=old.rank) or (row.maxRank and row.maxRank~=old.maxRank) then return true end
+    end
+    return false
+end
+
+local function preserve(key,current,previous,closing,invalidXP)
     local known=session[key]
     local partial=session[key.."Partial"]
     local reference=partial or known
     local collection=key=="bags" or key=="professions"
-    if fragile and current.data and key~="identity" then
+    local rows=current.data
+    local fragile=closing or invalidXP
+    if fragile and rows and (collection or key=="equipment" or key=="spells" or key=="money") then
         local empty,contradiction
         if key=="money" then
             empty=current.data.copper==0
@@ -447,22 +517,44 @@ local function preserve(key,current,previous,fragile,invalidXP)
         elseif collection and ((known and diminished(key,current.data,known.data)) or
                 (partial and diminished(key,current.data,partial.data))) then
             reason="inconsistent-during-exit"
+        elseif current.status=="ok" and known and (key=="equipment" or key=="spells") and #rows<#known.data
+            and not session.changed[key] then
+            reason="inconsistent-during-exit"
         end
         if reason then
             current.status,current.reason="unavailable",reason
-            current.data,current.dataCapturedAt=nil,nil
+            current.data,current.dataCapturedAt,current.source=nil,nil,nil
         end
     end
     if current.status=="ok" then
         session[key]=priorSection(current)
+        session.changed[key]=nil
         session[key.."Partial"]=nil
     else
+        if known and rows and conflicts(key,rows,known.data) then session.changed[key]=true end
         current.lastComplete=known or priorSection(previous)
         if collection then
             current.lastPartial=partial or (previous and previous.lastPartial)
             if current.data and next(current.data) then
                 session[key.."Partial"]={data=current.data,dataCapturedAt=current.dataCapturedAt}
             end
+        elseif (key=="pet" or key=="talents") and previous and not current.data then
+            if previous.status=="partial" and previous.data then
+                current.lastPartial={data=previous.data,dataCapturedAt=previous.dataCapturedAt}
+            else current.lastPartial=previous.lastPartial end
+        end
+        -- lastComplete peut provenir du disque. Seul le cache de ce login
+        -- (même GUID) peut certifier une mesure après l'échec de sortie.
+        if closing and key~="identity" and known and known.dataCapturedAt<=current.checkedAt
+            and not session.changed[key] then
+            current.readStatus,current.readReason=current.status,current.reason
+            current.source,current.status,current.reason="session-snapshot","ok",nil
+            current.data,current.dataCapturedAt=known.data,known.dataCapturedAt
+        elseif session.changed[key] then
+            current.fallbackBlocked="unresolved-change"
+        end
+        if current.lastComplete and current.source~="session-snapshot" then
+            current.lastCompleteStatus="stale"
         end
     end
 end
@@ -491,22 +583,28 @@ end
 
 function S.CaptureCharacter(final,event)
     local guid=read(UnitGUID,"player")
-    if type(guid)~="string" or not guid:match("^Player%-%d+%-%x+$") then return end
+    local noPlayer=type(guid)~="string" or not guid:match("^Player%-%d+%-%x+$")
+    if noPlayer then
+        if not final or not sessionGuid then return end
+        guid=sessionGuid
+    end
     if sessionGuid~=guid then
         resetSession(guid)
     end
     local at=time()
-    local _,race=read(UnitRace,"player")
-    local _,class=read(UnitClass,"player")
-    local faction=read(UnitFactionGroup,"player")
-    if race=="Skyborne" and faction then race="Skyborne"..faction end
-    local level=integer(read(UnitLevel,"player"),1)
-    local closing=final or event=="PLAYER_LEAVING_WORLD"
-    local xp,xpMax=experience(at,level,closing)
-    local name=read(UnitName,"player")
-    local realm=nonBlank(read(GetRealmName))
+    local closing=final or event=="PLAYER_LEAVING_WORLD" or event=="PLAYER_CAMPING" or event=="PLAYER_QUITING"
+    local race,class,faction,level,xp,xpMax,name,realm,copper
+    if not noPlayer then
+        race=select(2,read(UnitRace,"player"))
+        class=select(2,read(UnitClass,"player"))
+        faction=read(UnitFactionGroup,"player")
+        if race=="Skyborne" and faction then race="Skyborne"..faction end
+        level=integer(read(UnitLevel,"player"),1)
+        xp,xpMax=experience(at,level,closing)
+        name,realm=read(UnitName,"player"),nonBlank(read(GetRealmName))
+        copper=integer(read(GetMoney),0)
+    end
     local _,build,_,interface=read(GetBuildInfo)
-    local copper=integer(read(GetMoney),0)
     local previous=WoWRoadCharacterReport
     local old=type(previous)=="table" and previous.characterGuid==guid and previous.sections or {}
     local invalidXP=xp==nil
@@ -524,23 +622,40 @@ function S.CaptureCharacter(final,event)
             end
         end
     end
+    local function collect(fn)
+        if noPlayer then return section(at,"unavailable",nil,"player-unavailable") end
+        return fn(at)
+    end
     local sections={
         identity=section(at,(race and class and faction and level and xp and not lastKnownXP) and "ok" or "partial",
             {guid=guid,name=name,realm=realm,race=race,class=class,faction=faction,level=level,xp=xp,xpMax=xpMax,
             lastKnownXP=lastKnownXP}),
-        position=position(at,closing),
-        quests=journal(at,old.quests and old.quests.data,closing,invalidXP),
-        professions=professions(at),
-        bags=bags(at),
-        spells=spells(at),
-        equipment=equipment(at),
+        position=position(at,closing,noPlayer),
+        quests=journal(at,old.quests and old.quests.data,closing,invalidXP,noPlayer),
+        professions=collect(professions),
+        bags=collect(bags),
+        spells=collect(spells),
+        equipment=collect(equipment),
         money=section(at,copper and "ok" or "unavailable",copper and {copper=copper} or nil),
     }
-    if lastKnownXP and xp~=nil then sections.identity.dataCapturedAt=lastKnownXP.capturedAt end
-    for _,key in ipairs({"professions","bags","spells","equipment","money","identity"}) do
-        preserve(key,sections[key],old[key],closing or invalidXP,invalidXP)
+    local identity=sections.identity
+    if lastKnownXP and xp~=nil then
+        identity.dataCapturedAt=lastKnownXP.capturedAt
+        identity.source,identity.readStatus="session-snapshot",noPlayer and "unavailable" or "partial"
     end
-    S.CollectContext(sections,old,at,event,section)
+    if closing and identity.status~="ok" and session.identity then
+        local known=session.identity
+        for _,field in ipairs({"name","realm","race","class","faction"}) do
+            if not identity.data[field] and known.data[field] and known.dataCapturedAt<=at then
+                identity.data[field]=known.data[field]
+                identity.identitySource,identity.identityCapturedAt="session-snapshot",known.dataCapturedAt
+            end
+        end
+    end
+    for _,key in ipairs({"professions","bags","spells","equipment","money","identity"}) do
+        preserve(key,sections[key],old[key],closing,invalidXP)
+    end
+    S.CollectContext(sections,old,at,event,section,session,preserve,closing,invalidXP,noPlayer)
     if S.state and S.route then
         local group=S.route.groups[S.state.cursor]
         sections.wowroad=section(at,"ok",{routeId=S.route.id,revision=S.route.revision,
@@ -552,6 +667,7 @@ function S.CaptureCharacter(final,event)
         characterGuid=guid,
         capturedAt=at,
         finalizedAt=final and at or nil,
+        captureEvent=final and "PLAYER_LOGOUT" or event or "manual",
         reason=final and "session-end" or "session",
         client={build=build,interface=interface,locale=read(GetLocale)},
         sections=sections,
@@ -590,10 +706,25 @@ local function observeChange(event,id)
             key,current="professions",professions(at)
         end
         local degraded=experience(at,integer(read(UnitLevel,"player"),1))==nil
-        preserve(key,current,nil,degraded,degraded)
+        if key=="bags" and completeHistory and completeHistory.activeSnapshot then
+            local old=session.bags
+            if not old or current.status~="ok" or stockChanged(current.data,old.data) then
+                completeHistory.activeSnapshot=nil
+            end
+        end
+        preserve(key,current,nil,false,degraded)
+        if key=="professions" then S.CheckRecipeSkills(session,current) end
     end
 end
 
+-- Bloquer le repli dès le signal, même si le dernier OnUpdate est annulé.
+-- Une lecture complète ultérieure lève le doute sur sa seule rubrique.
+local changeKeys={
+    BAG_UPDATE_DELAYED="bags",SKILL_LINES_CHANGED="professions",PLAYER_MONEY="money",
+    SPELLS_CHANGED="spells",PLAYER_EQUIPMENT_CHANGED="equipment",UNIT_PET="pet",
+    PLAYER_TALENT_UPDATE="talents",TRAIT_CONFIG_UPDATED="talents",
+    ACTIVE_PLAYER_SPECIALIZATION_CHANGED="talents",HEARTHSTONE_BOUND="hearthstone",
+}
 local observer=CreateFrame("Frame")
 local ready,dirty,delay,leaving=false,false,0,false
 observer:SetScript("OnEvent",function(_,event,id,questId)
@@ -604,11 +735,7 @@ observer:SetScript("OnEvent",function(_,event,id,questId)
     elseif ready then
         if event=="PLAYER_LOGOUT" then
             ready,dirty,delay=false,false,0
-            if not S.CaptureCharacter(true) and type(WoWRoadCharacterReport)=="table"
-                and WoWRoadCharacterReport.characterGuid==sessionGuid then
-                WoWRoadCharacterReport.finalizedAt=time()
-                WoWRoadCharacterReport.reason="session-end"
-            end
+            S.CaptureCharacter(true)
             return
         end
         if event=="PLAYER_LEAVING_WORLD" then
@@ -616,21 +743,41 @@ observer:SetScript("OnEvent",function(_,event,id,questId)
             S.CaptureCharacter(false,event)
             return
         end
+        if event=="LOGOUT_CANCEL" then
+            dirty=dirty or leaving
+            leaving,session.exiting=false,nil
+            return
+        end
+        if event=="PLAYER_CAMPING" or event=="PLAYER_QUITING" then
+            if not leaving and not session.exiting then
+                session.exiting=true
+                if S.CaptureCharacter(false,event) then dirty,delay=false,0 end
+            end
+            return
+        end
+        local key=changeKeys[event]
+        if key then session.changed[key]=true end
+        if completeHistory and (event=="QUEST_LOG_UPDATE" or event=="QUEST_ACCEPTED"
+            or event=="QUEST_REMOVED" or event=="QUEST_TURNED_IN") then
+            completeHistory.activeSnapshot=nil
+        end
         if event=="QUEST_TURNED_IN" and integer(safe(id),1) then turnIns[id]={at=time()} end
         if completeHistory and event=="QUEST_ACCEPTED" then
-            completeHistory.emptyAt=nil
             local accepted=integer(safe(questId),1) or integer(safe(id),1)
             if accepted then completeHistory.pending[accepted]=true end
         elseif completeHistory and (event=="QUEST_REMOVED" or event=="QUEST_TURNED_IN") and integer(safe(id),1) then
-            completeHistory.emptyAt=nil
             completeHistory.pending[id]=nil
         end
         if event=="PLAYER_ENTERING_WORLD" then
-            leaving=false
+            leaving,session.exiting=false,nil
             session.moved,session.moving=true,false
         end
-        if leaving then return end
-        if sessionGuid and read(UnitGUID,"player")==sessionGuid then observeChange(event,id) end
+        if leaving or not sessionGuid or read(UnitGUID,"player")~=sessionGuid then
+            if event=="PLAYER_XP_UPDATE" or event=="PLAYER_LEVEL_UP" then session.xpChanged=true end
+            if event=="PLAYER_STARTED_MOVING" or event=="ZONE_CHANGED_NEW_AREA" then session.moved=true end
+            if key=="bags" and completeHistory then completeHistory.activeSnapshot=nil end
+            if leaving then return end
+        else observeChange(event,id) end
         if event=="PLAYER_ENTERING_WORLD" or event=="TAXIMAP_OPENED" or event=="TRADE_SKILL_LIST_UPDATE" or event=="TRADE_SKILL_SHOW" then
             S.CaptureCharacter(false,event)
         end
@@ -643,6 +790,7 @@ observer:SetScript("OnUpdate",function(_,elapsed)
     if delay>=0.75 then delay=0;dirty=false;S.CaptureCharacter(false,"UPDATE") end
 end)
 for _,event in ipairs({"PLAYER_LOGIN","PLAYER_ENTERING_WORLD","PLAYER_LEAVING_WORLD","PLAYER_LOGOUT",
+    "PLAYER_CAMPING","PLAYER_QUITING","LOGOUT_CANCEL",
     "QUEST_TURNED_IN","QUEST_ACCEPTED","QUEST_REMOVED","QUEST_LOG_UPDATE","PLAYER_XP_UPDATE","PLAYER_LEVEL_UP","PLAYER_STARTED_MOVING","PLAYER_STOPPED_MOVING",
     "ZONE_CHANGED_NEW_AREA","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED",
     "PLAYER_TALENT_UPDATE","TRAIT_CONFIG_UPDATED","ACTIVE_PLAYER_SPECIALIZATION_CHANGED","UNIT_PET",

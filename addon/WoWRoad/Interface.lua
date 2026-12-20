@@ -4,7 +4,7 @@ local routeBox,craftBox,craftCheck,showPending
 local window,position,moving
 local panelWidth,routeHeight,craftHeight,gap=370,298,190,4
 local windowHeight=routeHeight+craftHeight+gap
-local elapsed,dirty,ready,leaving=0,false,false,false
+local elapsed,visual,dirty,ready,leaving=0,0,false,false,false
 local function label(parent,template,x,y)
     local f=parent:CreateFontString(nil,"OVERLAY",template)
     f:SetPoint("TOPLEFT",parent,"TOPLEFT",x,y);f:SetJustifyH("LEFT")
@@ -272,8 +272,8 @@ tracker:SetScript("OnEvent",function(_,event,a,b)
     elseif ready then
         if event=="QUEST_TURNED_IN" and type(a)=="number" then S.state.history[a]=true;S.Record(event,a)
         elseif event=="QUEST_ACCEPTED" then S.Record(event,b or a)
-        elseif event=="PLAYER_LOGOUT" then stopMoving();leaving=true;return
-        elseif event=="PLAYER_LEAVING_WORLD" then leaving=true;return
+        elseif event=="PLAYER_LOGOUT" then stopMoving();leaving=true;S.ResetNavigation();return
+        elseif event=="PLAYER_LEAVING_WORLD" then leaving=true;S.ResetNavigation();return
         elseif event=="PLAYER_ENTERING_WORLD" then leaving=false;S.baselines={}
         elseif event=="DISPLAY_SIZE_CHANGED" or event=="UI_SCALE_CHANGED" then stopMoving();placeWindow();return end
         if event=="PLAYER_DEAD" or event=="PLAYER_ALIVE" or event=="PLAYER_UNGHOST" or event=="PLAYER_ENTERING_WORLD" then
@@ -288,13 +288,20 @@ end
 tracker:SetScript("OnUpdate",function(_,dt)
     if not ready or leaving then return end
     elapsed=elapsed+dt
-    if elapsed<.25 then return end
+    visual=visual+dt
+    -- Une seule image par passage, sans rattrapage après une chute de FPS.
+    local repaint=visual>=.05
+    if repaint then visual=visual%.05 end
+    if elapsed<.25 then
+        if repaint then S.NavFrame(GetTime(),window:IsShown()) end
+        return
+    end
     elapsed=0
     local g=S.route.groups[S.state.cursor]
     if S.ObserveLife() or dirty or (not S.dead and (S.OffersChanged() or
         (g and g.type=="travel" and S.Arrived(g.objectives[1].point,S.Position())))) then
         dirty=false;refresh()
     end
-    S.NavTick(GetTime(),window:IsShown())
+    S.NavTick(GetTime(),window:IsShown(),not repaint)
 end)
 

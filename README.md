@@ -1,6 +1,16 @@
-# WoWRoad 1.2.0 pour WoW Forever
+# WoWRoad 1.2.1 pour WoW Forever
 
 Chargez la route active, suivez les quêtes, la flèche et les cartes. Le panneau affiche les objectifs et les activités métiers. Les actions de jeu restent manuelles. Le rapport du personnage est enregistré localement, y compris sans route.
+
+## Version 1.2.1 du 20 décembre 2026
+
+À la déconnexion, WoWRoad privilégie la lecture finale de chaque rubrique. Si elle échoue, le rapport conserve le dernier relevé fiable de la session lorsque les événements observés le permettent. Les dates de mesure et de vérification restent distinctes. Cette protection couvre notamment le journal et ses compteurs, les compétences, les sacs, les sorts, l’équipement et l’argent. Le rapport distingue aussi la présence de la pierre de foyer de sa destination.
+
+Les recettes apprises restent connues sans rouvrir les fenêtres de métiers. Une consultation filtrée complète le livre et conserve la date des recettes absentes de la vue. Une réponse négative explicite retire la recette concernée. L’oubli du métier invalide le livre. Les rangs et plafonds proviennent en priorité des compétences du personnage.
+
+Le guidage conserve le tracé utilisable pendant un recalcul, y compris si le combat suspend la recherche. La minicarte et la carte du monde adoptent ensemble le trajet de remplacement. Le dessin de la minicarte et la rotation de la flèche peuvent se rafraîchir entre deux contrôles de progression.
+
+Le rapport reste compatible avec WoWPex 1.4.0. Pour actualiser un rapport antérieur après la mise à jour, terminez une session ou rechargez l’interface.
 
 ## Version 1.2.0 du 19 décembre 2026
 
@@ -16,7 +26,7 @@ Les formats restent `wowroad.route/1` et `wowroad.character-report/2`. Le dépô
 
 ## Installer ou mettre à jour
 
-Construisez le ZIP de la version 1.2.0 avec les commandes ci-dessous. Ses quatre dossiers forment un seul addon, avec les modules de navigation chargés à la demande.
+Construisez le ZIP de la version 1.2.1 avec les commandes ci-dessous. Ses quatre dossiers forment un seul addon, avec les modules de navigation chargés à la demande.
 
 1. Fermez WoW et extrayez le ZIP dans un dossier temporaire.
 2. Pour mettre à jour le lecteur à route unique, **excluez le fichier `WoWRoad/Route.lua` du ZIP** lors de la copie. Le paquet construit avec `--empty` contient une route vide qui écraserait votre route active. Conservez les SavedVariables de vos personnages.
@@ -31,7 +41,7 @@ Depuis la racine du dépôt, utilisez Python 3.12 et Git. Le script assemble les
 ```powershell
 git init --bare work/polestar-cache
 git -C work/polestar-cache fetch --depth 1 https://github.com/Polestar-Guides/polestar.git 5c8ae36b4b91d464b1492b80314ba8ea98f2e59f
-py -3.12 -B tools/package.py --polestar work/polestar-cache --out dist/WoWRoad-1.2.0.zip --empty
+py -3.12 -B tools/package.py --polestar work/polestar-cache --out dist/WoWRoad-1.2.1.zip --empty
 ```
 
 Sans `--empty`, le script inclut la route d’exemple publique. Le fichier `WoWRoad/SOURCE.txt` du paquet indique la version et les révisions de WoWRoad et de Polestar.
@@ -39,7 +49,7 @@ Sans `--empty`, le script inclut la route d’exemple publique. Le fichier `WoWR
 Pour les contrôles généraux, les scénarios du lecteur et ceux de la collecte, installez Lupa 2.8 puis exécutez hors jeu la commande suivante.
 
 ```powershell
-py -3.12 -B tests/verify_j53.py --zip dist/WoWRoad-1.2.0.zip
+py -3.12 -B tests/verify_j53.py --zip dist/WoWRoad-1.2.1.zip
 ```
 
 ## Guidage et commandes

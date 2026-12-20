@@ -393,7 +393,8 @@ elseif cas=="sortie" or cas=="zéros" then
         local s=WoWRoadCharacterReport.sections
         assert(s.identity.status=="partial" and s.identity.data.xp==150 and s.identity.data.lastKnownXP.capturedAt==captured)
         for _,k in ipairs({"professions","equipment","money","bags"}) do
-            assert(s[k].status=="unavailable" and not s[k].data and s[k].lastComplete.dataCapturedAt==captured,k)
+            assert(s[k].readStatus=="unavailable" and s[k].lastComplete.dataCapturedAt==captured,k)
+            assert(s[k].status=="ok" and s[k].source=="session-snapshot" and s[k].dataCapturedAt==captured,k)
         end
         assert(s.bags.lastComplete.data[1].count==17 and s.money.lastComplete.data.copper==18)
         local q=s.quests.data

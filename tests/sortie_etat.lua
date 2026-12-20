@@ -25,7 +25,8 @@ ranks[2],items[2],copper,x,y=nil,nil,0,0,0
 for _,eventName in ipairs({"PLAYER_LEAVING_WORLD","PLAYER_LOGOUT"}) do
     local s=event(eventName)
     for _,key in ipairs({"bags","professions","money"}) do
-        assert(s[key].status=="unavailable" and not s[key].data,key)
+        assert(s[key].readStatus=="unavailable" and s[key].status=="ok",key)
+        assert(s[key].source=="session-snapshot" and s[key].dataCapturedAt==at and s[key].checkedAt==time(),key)
         assert(s[key].lastComplete.dataCapturedAt==at,key)
     end
     assert(s.bags.lastComplete.data[2].count==5 and s.professions.lastComplete.data[2].rank==5)
@@ -97,7 +98,8 @@ for _,value in ipairs({-4,1.5,"0",false,math.huge}) do
     local original=event("PLAYER_LOGIN").money.dataCapturedAt
     copper=value
     local money=event("PLAYER_LOGOUT").money
-    assert(not money.data and money.lastComplete.dataCapturedAt==original)
+    assert(money.readStatus=="unavailable" and money.lastComplete.dataCapturedAt==original)
+    assert(money.data.copper==15 and money.source=="session-snapshot" and money.dataCapturedAt==original)
 end
 copper=51
 event("PLAYER_LOGIN")

@@ -185,6 +185,19 @@ function testRestoredWindow()
     assert(window.moving)
     handle.scripts.OnDragStop()
 end
+-- Le repère et les contours ne prouvent pas que le trait de guidage est visible.
+local function checkTrace(expected,why)
+    local function first(parent)
+        for _,line in ipairs(rawget(parent,"lines") or {}) do
+            if line.shown and line.color[1]==1 then return line end
+        end
+    end
+    local mini,world=first(Minimap),first(WorldMapFrame)
+    assert((mini~=nil)==expected,"minicarte : "..why)
+    assert((world~=nil)==expected,"carte : "..why)
+    if expected then return mini.endPoint[3],world.endPoint[3] end
+end
+
 function testMinimap()
     local function point(x,y,phase)
         return {uiMapId=1411,frame="forever",x=x,y=y,phase=phase}
@@ -387,6 +400,7 @@ function testGeography()
     request.callback(nil)
     t=606;ns.NavTick(t)
     assert(#destinations==n and not ns.arrow.shown,'pas de route refusée pendant le délai')
+    checkTrace(false,'destination refusée')
     assert(visible(Minimap.textures)==0,'aucun repère pendant le refus')
     t=625;ns.NavTick(t);assert(#destinations==n+1,'nouvelle tentative après délai')
     assert(visible(Minimap.textures)==1,'retour du repère après le délai')
@@ -446,7 +460,7 @@ function testFlexibleTrace()
     local mid={c=aw.c,map=aw.map,x=(aw.x+bw.x)/2,y=(aw.y+bw.y)/2}
     local d=ns.Distance(aw,bw)
     local function at(delta)return {c=aw.c,map=aw.map,x=mid.x+(bw.x-aw.x)*delta/d,y=mid.y+(bw.y-aw.y)*delta/d} end
-    pos=at(-10);ns.Position=function()return pos end
+    pos=at(-10)
     Minimap:SetSize(200,200)
     C_Minimap={GetViewRadius=function()return 100 end}
     local function markerAt(target)
@@ -455,23 +469,424 @@ function testFlexibleTrace()
         return #Minimap.textures==1 and pin.shown and math.abs(anchor[4]-(100+pos.y-target.y))<1e-6
             and math.abs(anchor[5]-(-100+target.x-pos.x))<1e-6
     end
-    ns.NavTick(100);local first=destinations[#destinations]
+    local function step(now) t=now;ns.NavTick(t) end
+    step(100);local first=destinations[#destinations]
     assert(first.to.y==aw.y and markerAt(aw))
-    pos=at(5);ns.NavTick(101);local second=destinations[#destinations]
+    pos=at(5);step(101);local second=destinations[#destinations]
     assert(second~=first and second.to.y==bw.y,'nouvelle demande Nav sans atteindre A')
     assert(markerAt(bw),'le repère passe de A à B sans visite')
     first.callback({{x=pos.x,y=pos.y},{x=aw.x,y=aw.y}})
-    ns.NavTick(101.25)
+    step(101.25)
+    checkTrace(false,'rappel obsolète')
     assert(ns.arrow.label.text:find('Direction estimée',1,true),'rappel obsolète ignoré')
     second.callback({{x=pos.x,y=pos.y},{x=bw.x,y=bw.y}})
-    ns.NavTick(101.5)
+    step(101.5);checkTrace(true,'premier chemin vers B')
     assert(ns.arrow.label.text:find('Chemin',1,true))
     assert(markerAt(bw),'le tracé ne remplace pas la destination')
     local mark
     for _,f in ipairs(widgets) do if rawget(f,'entry') and f.shown and f.entry.selected then mark=f end end
     assert(mark and math.abs(mark.entry.x-.462)<.00001,'repère sélectionné suit la nouvelle destination')
-    assert(not ns.ObjectiveGeometry(o).points[1].visitedAt and ns.rows[o.id].count==0 and calls==0)
+    -- Le point secondaire B ne doit pas revenir sur A quand la carte disparaît.
+    local count,geo=#destinations,ns.ObjectiveGeometry(o)
+    local unit,map=UnitPosition,C_Map.GetBestMapForUnit
+    C_Map.GetBestMapForUnit=function()return nil end
+    step(101.75);checkTrace(true,'carte momentanément inconnue')
+    UnitPosition=function()return nil end
+    step(102);checkTrace(true,'position momentanément inconnue')
+    C_Map.GetBestMapForUnit,UnitPosition=map,unit
+    step(102.25);checkTrace(true,'reprise sur B')
+    assert(#destinations==count and markerAt(bw) and geo.chosen.point==b)
+    local secret={}
+    InCombatLockdown=function()return true end
+    issecretvalue=function(v)return v==secret end
+    UnitPosition=function()return secret,secret,nil,1 end
+    C_Map.GetPlayerMapPosition=function()error('lecture indisponible')end
+    step(102.5);checkTrace(true,'coordonnées protégées en combat')
+    step(104);checkTrace(false,'position durablement inconnue')
+    UnitPosition=unit
+    ns.NavFrame(104.05,true);checkTrace(false,'attendre une sélection fiable')
+    step(104.25);checkTrace(true,'retour des coordonnées')
+    C_Map.GetBestMapForUnit=function()return nil end
+    pos=at(8)
+    step(106);checkTrace(true,'continent connu mais carte indisponible')
+    assert(geo.chosen.point==b and not Minimap.textures[1].shown)
+    assert(not geo.points[1].visitedAt and not geo.points[2].visitedAt and #destinations==count)
+    mapId=1413
+    C_Map.GetBestMapForUnit=function()return mapId end
+    step(106.25);checkTrace(false,'autre carte confirmée en combat')
+    assert(#destinations==count)
+    InCombatLockdown=function()return false end
+    step(106.5)
+    assert(#destinations==count+1 and destinations[count+1].to.y==aw.y)
+    assert(ns.rows[o.id].count==0 and ns.state.cursor==1 and not next(ns.state.manual) and calls==0)
     print('TRACE ET REPERE SYNCHRONISES OK')
+end
+
+function testNavigationFrames()
+    send("PLAYER_LOGIN")
+    local point={uiMapId=1411,frame="era",x=45,y=69}
+    local goal=ns.World(point)
+    local function at(x) return {c=goal.c,x=goal.x-120+x,y=goal.y} end
+    ns.aim={id="frequence",kind="arrive",point=point}
+    pos=at(0)
+    local ticks,world,choices,rotations=0,0,0,0
+    local nav,draw,choose=ns.NavTick,ns.DrawWorldQuests,ns.Waypoint
+    ns.NavTick=function(...)ticks=ticks+1;return nav(...)end
+    ns.DrawWorldQuests=function(...)world=world+1;return draw(...)end
+    ns.Waypoint=function(...)choices=choices+1;return choose(...)end
+    C_CVar={GetCVarBool=function()return true end}
+    GetPlayerFacing=function()return t/10 end
+    ns.arrow.tex.SetRotation=function()rotations=rotations+1 end
+    local function frame()
+        t=t+1/60
+        for _,f in ipairs(widgets) do
+            if f.scripts.OnUpdate and f:IsShown() then f.scripts.OnUpdate(f,1/60) end
+        end
+    end
+    for i=1,18 do frame() end
+    assert(#destinations==1)
+    destinations[1].callback({at(0),at(70),goal})
+    for i=1,3 do frame() end
+    checkTrace(true,"premier rendu après réception")
+    ticks,world,choices,rotations=0,0,0,0
+    for i=1,480 do
+        pos=at(i/12);frame()
+        checkTrace(true,"déplacement et rotation")
+    end
+    assert(ticks==world and ticks==choices and ticks>=29 and ticks<=32)
+    assert(rotations>=159 and rotations<=161 and #destinations==1)
+    send("PLAYER_LEAVING_WORLD")
+    for i=1,60 do frame() end
+    checkTrace(false,"sortie du monde")
+    assert(#destinations==1 and calls==0)
+end
+
+function testNavigationRecovery()
+    send("PLAYER_LOGIN")
+    local point={uiMapId=1411,frame="era",x=45,y=69}
+    local goal=ns.World(point)
+    local p={x=goal.x-120,y=goal.y,c=goal.c,map=1411}
+    ns.aim={id="reprise",kind="arrive",point=point}
+    pos=p
+    ns.Position=function()return pos end
+    ns.NavTick(0)
+    destinations[1].callback({p,goal})
+    ns.NavTick(.25);checkTrace(true,"chemin initial")
+    pos=nil;ns.NavFrame(.30,false);assert(not ns.arrow.shown)
+    pos=p;ns.NavTick(.5,true);assert(ns.arrow.shown,"réouverture au même cap")
+    pos=nil;ns.NavTick(2);checkTrace(false,"perte prolongée")
+    pos={x=p.x,y=p.y+100,c=1,map=1411}
+    ns.NavFrame(2.05,true);checkTrace(false,"pas de flash à 100 yd")
+    ns.NavTick(2.25);checkTrace(true,"géométrie du trajet après vérification de la position")
+    assert(Minimap.lines[1].startPoint[3]~=Minimap:GetWidth()/2,"pas de raccord artificiel après la coupure")
+    pos=p;ns.NavTick(2.5);checkTrace(true,"écart résorbé")
+    ns.NavTick(5);assert(#destinations==1)
+    ns.aim={id="etage",kind="arrive",point=point}
+    ns.NavTick(5.25)
+    destinations[2].callback({{x=p.x,y=p.y,z=1},{x=goal.x,y=goal.y,z=1}})
+    pos={x=p.x,y=p.y,z=30,c=1,map=1411}
+    ns.NavTick(5.5);checkTrace(false,"mauvais étage au retour du calcul")
+    ns.NavTick(9.25);assert(#destinations==3 and calls==0)
+end
+
+function testNavigationProgress()
+    send("PLAYER_LOGIN")
+    local group=ns.route.groups[1]
+    local step=group.objectives[1]
+    group.type,step.kind="travel","arrive"
+    step.point={uiMapId=1411,frame="era",x=45,y=69}
+    local goal=ns.World(step.point)
+    pos={x=goal.x-120,y=goal.y,c=goal.c}
+    ns.Refresh(ns.Sample());ns.NavTick(0)
+    destinations[1].callback({pos,goal})
+    ns.NavTick(.25)
+    -- Seule la boucle visuelle a vu le joueur sur le point d'arrivée.
+    pos=goal;ns.NavFrame(.3,true)
+    local unit=UnitPosition
+    UnitPosition=function()error("position inaccessible")end
+    C_Map.GetPlayerMapPosition=function()return nil end
+    send("QUEST_LOG_UPDATE");tick()
+    assert(not ns.obs.position and not ns.Position() and ns.state.cursor==1)
+    assert(not ns.state.groups[group.id] and not next(ns.state.manual) and #destinations==1)
+    UnitPosition=unit;tick()
+    assert(ns.state.cursor==2 and ns.state.groups[group.id]=="done" and calls==0)
+end
+
+function testNavigationAltitude()
+    send("PLAYER_LOGIN")
+    local a={uiMapId=1411,frame="era",x=45,y=69}
+    local b={uiMapId=1411,frame="era",x=46.2,y=69,z=12}
+    local o={id="hauteur",kind="objective",point=a,spawns={b}}
+    local goal=ns.World(b)
+    pos={x=goal.x-30,y=goal.y,z=12,c=1,map=1411}
+    ns.aim=o
+    ns.Position=function()return pos end
+    ns.NavTick(0)
+    assert(destinations[1].to.y==goal.y)
+    destinations[1].callback({{x=pos.x,y=pos.y,z=12},goal})
+    ns.NavTick(.25);checkTrace(true,"altitude connue")
+    pos.z=nil;ns.NavTick(.5);checkTrace(true,"hauteur momentanément inconnue")
+    pos.z=12;ns.NavTick(.75);assert(#destinations==1)
+    pos.z=nil;ns.NavTick(2)
+    assert(#destinations==2 and destinations[2].to.y==ns.World(a).y)
+    checkTrace(false,"point de repli sans exigence de hauteur")
+    assert(calls==0)
+end
+
+function testNavigationTrail()
+    send("PLAYER_LOGIN")
+    local a={uiMapId=1411,frame="era",x=45,y=69}
+    local b={uiMapId=1411,frame="era",x=46.2,y=69}
+    ns.aim={id="sentier",kind="arrive",point=b,path={a,b}}
+    local secret={}
+    issecretvalue=function(v)return v==secret end
+    InCombatLockdown=function()return true end
+    UnitPosition=function()return secret,secret,nil,1 end
+    C_Map.GetPlayerMapPosition=function()
+        return {GetXY=function()return .45,.69 end}
+    end
+    ns.NavTick(1)
+    checkTrace(true,"sentier préétabli par les coordonnées de carte")
+    assert(ns.arrow.label.text:find("Sentier Polestar",1,true))
+    GetPlayerFacing=function()return secret end
+    ns.NavFrame(2.5,true)
+    checkTrace(true,"minicarte fixe sans cap lisible")
+    assert(not ns.arrow.shown)
+    C_CVar={GetCVarBool=function()return true end}
+    ns.NavFrame(2.55,true)
+    assert(not Minimap.lines[1].shown and WorldMapFrame.lines[1].shown)
+    GetPlayerFacing=function()return math.pi/2 end
+    ns.NavFrame(2.6,true);checkTrace(true,"reprise de la rotation")
+    assert(ns.arrow.shown and #destinations==0 and calls==0)
+end
+
+function testCombatNavigation()
+    send("PLAYER_LOGIN")
+    local combat,loads,engine=true,0,WoWRoad_NavEngine
+    InCombatLockdown=function()return combat end
+    WoWRoad_NavEngine=nil
+    C_AddOns={LoadAddOn=function(name)
+        loads=loads+1
+        assert(not combat and name=="WoWRoad_Nav")
+        WoWRoad_NavEngine=engine
+        return true
+    end}
+    local point={uiMapId=1411,frame="era",x=45,y=69}
+    ns.aim={id="combat",kind="arrive",point=point}
+    local goal=ns.World(point)
+    pos={x=goal.x-120,y=goal.y,c=goal.c}
+    local function step(now,requests)
+        t=now;ns.NavTick(t)
+        assert(#destinations==requests,"nombre de calculs à t="..t)
+    end
+    step(1,0);assert(loads==0)
+    combat=false;step(1.25,1);assert(loads==1)
+    destinations[1].callback({pos,goal})
+    step(1.5,1);checkTrace(true,"chargement après combat")
+    combat=true
+    pos={x=pos.x+20,y=pos.y+21,c=goal.c}
+    step(6,1);step(7,1);checkTrace(true,"écart persistant en combat")
+    combat=false;step(7.25,2);checkTrace(true,"demande différée à la sortie du combat")
+    destinations[2].callback(nil)
+    step(7.5,2);checkTrace(false,"refus du recalcul")
+    step(11.25,3);destinations[3].callback({pos,goal})
+    step(11.5,3);checkTrace(true,"reprise après refus")
+    pos={x=pos.x,y=pos.y,c=0}
+    step(11.75,3);checkTrace(false,"changement de continent")
+    assert(loads==1 and ns.state.cursor==1 and calls==0)
+end
+
+-- Détour fictif de neuf nœuds. Les deux cartes contiennent le trajet entier
+-- pour pouvoir contrôler chaque extrémité, y compris celle du premier segment.
+local function gapFixture()
+    send("PLAYER_LOGIN")
+    local point={uiMapId=1411,frame="era",x=45,y=69}
+    local goal=ns.World(point)
+    local function at(x,y,z)
+        return {x=goal.x-120+x,y=goal.y+y,c=goal.c,z=z or 12}
+    end
+    ns.aim={id="detour",kind="arrive",point=point}
+    ns.state.detour=ns.aim
+    Minimap:SetSize(300,300)
+    C_Minimap={GetViewRadius=function()return 150 end}
+    WorldMapFrame:SetSize(1024,768)
+    UnitPosition=function()return pos.x,pos.y,pos.z,pos.c end
+    local function tick(now,side,z)
+        t=now
+        pos=at(0,side,z or 0)
+        ns.NavTick(t,true)
+        return #destinations
+    end
+    local function geometry(path)
+        for _,parent in ipairs({Minimap,WorldMapFrame}) do
+            local function endpoint(actual,p)
+                local x,y
+                if parent==Minimap then
+                    x,y=150+pos.y-p.y,-150+p.x-pos.x
+                else
+                    local b=ns.route.frames.forever["1411"]
+                    x,y=(p.y-b.left)*1024/(b.right-b.left),-(p.x-b.top)*768/(b.bottom-b.top)
+                end
+                assert(math.abs(actual[3]-x)+math.abs(actual[4]-y)<1e-6,"segment déformé ou raccord artificiel")
+            end
+            local n=0
+            for _,line in ipairs(parent.lines) do
+                if line.shown and line.color[1]==1 then
+                    n=n+1
+                    endpoint(line.startPoint,path[n])
+                    endpoint(line.endPoint,path[n+1])
+                end
+            end
+            assert(n==#path-1,"nombre de segments du chemin")
+        end
+    end
+    local path={}
+    for i=0,8 do path[i+1]=at(i*15,0) end
+    assert(tick(0,0)==1)
+    destinations[1].callback(path)
+    tick(.25,0)
+    geometry(path)
+    return at,tick,geometry,path
+end
+
+local function replayGap(combat)
+    local at,step,geometry,old=gapFixture()
+    InCombatLockdown=function()return combat end
+    if combat then send("PLAYER_REGEN_DISABLED") end
+    -- Un effacement puis redessin dans la même image doit également échouer.
+    for _,parent in ipairs({Minimap,WorldMapFrame}) do
+        parent.lines[1].Hide=function()error("effacement du premier segment")end
+    end
+    assert(step(5,18)==1 and step(5.25,18.1)==1 and step(5.75,40)==1)
+    assert(ns.arrow.label.text:find("Chemin",1,true))
+    assert(step(6,40)==(combat and 1 or 2),"temporisation à 750 ms")
+    -- Le franchissement peut survenir entre deux passages logiques.
+    pos=at(0,40.01,0)
+    ns.NavFrame(6.05,true)
+    assert(math.abs(Minimap.lines[1].startPoint[3]-190.01)<1e-6,"amorce réelle dès le premier rendu")
+    assert(step(6.25,40.01)==(combat and 1 or 2))
+    assert(ns.arrow.label.text:find("Direction estimée",1,true))
+    for i=1,160 do
+        t=6.25+i/20
+        local side=45+4*math.sin(i/15)
+        if i%5==0 then step(t,side) else pos=at(0,side,0);ns.NavFrame(t,true) end
+        geometry(old)
+        assert(#destinations==(combat and 1 or 2))
+    end
+    if combat then combat=false;send("PLAYER_REGEN_ENABLED") end
+    assert(step(14.5,50)==2)
+    geometry(old)
+    local replacement={}
+    for i=0,9 do replacement[i+1]=at(120*i/9,50*(1-i/9)) end
+    destinations[2].callback(replacement)
+    geometry(old)
+    ns.NavFrame(14.55,true)
+    geometry(replacement)
+    assert(step(15,50)==2 and ns.state.cursor==1 and not next(ns.state.manual) and calls==0)
+end
+function testTraceGapCombat() replayGap(true) end
+function testTraceGapFree() replayGap(false) end
+
+function testTraceGapReturn()
+    local at,step,geometry,old=gapFixture()
+    InCombatLockdown=function()return true end
+    step(5,40.01,12);geometry(old)
+    step(5.25,40.01,21);checkTrace(false,"étage incompatible à coordonnées horizontales constantes")
+    pos=at(0,40.01,0)
+    ns.NavFrame(5.3,true);checkTrace(false,"altitude inconnue entre deux contrôles d'étage")
+    step(5.5,40.01,0);checkTrace(false,"une altitude absente ne confirme pas le retour à l'étage")
+    step(5.75,40.01,12);geometry(old)
+    step(6,40,12);checkTrace(true,"retour à 40 yd sans calcul")
+    assert(ns.arrow.label.text:find("Chemin",1,true))
+    step(6.25,200,12)
+    assert(not Minimap.lines[1].shown and WorldMapFrame.lines[1].shown,"trajet hors du disque")
+    step(6.5,45,12);geometry(old)
+    pos=at(0,45)
+    pos.c=0
+    ns.NavFrame(6.55,true)
+    checkTrace(false,"changement de continent hors trajet")
+    assert(#destinations==1 and calls==0)
+end
+
+function testTraceGapLateAnswer()
+    local at,step,geometry,old=gapFixture()
+    assert(step(3.75,50)==1,"attente du délai de quatre secondes")
+    geometry(old)
+    assert(step(4,50)==2,"demande immédiate au-delà de 40 yd")
+    InCombatLockdown=function()return true end
+    step(4.25,-50);geometry(old)
+    InCombatLockdown=function()return false end
+    destinations[2].callback({at(0,50),at(70,50),at(120,0)})
+    ns.NavFrame(4.3,true);geometry(old)
+    assert(step(7.75,-50)==2 and step(8,-50)==3)
+    ns.aim={id="autre",kind="arrive",point=ns.aim.point}
+    ns.NavFrame(8.05,true);checkTrace(false,"nouvelle destination pendant l'attente")
+    destinations[3].callback({at(0,-50),at(120,0)})
+    assert(step(8.25,-50)==4 and calls==0)
+    checkTrace(false,"ancienne réponse après changement de cible")
+end
+
+function testTraceGapEdges()
+    local at,step=gapFixture()
+    ns.ResetNavigation()
+    assert(step(1,0)==2)
+    -- Le joueur a bougé avant la réponse. L'origine et le premier nœud
+    -- coïncident et le premier segment réel traverse le disque de part en part.
+    destinations[2].callback({at(0,0),at(120,0)})
+    step(1.25,20)
+    InCombatLockdown=function()return true end
+    C_Minimap.GetViewRadius=function()return 50 end
+    pos=at(60,45)
+    ns.NavTick(1.5,true)
+    checkTrace(true,"deux sommets hors champ, segment visible")
+    local line=Minimap.lines[1]
+    local half=3*math.sqrt(50^2-45^2)
+    assert(math.abs(line.startPoint[3]-285)<1e-6 and math.abs(line.endPoint[3]-285)<1e-6)
+    assert(math.abs(line.startPoint[4]+150+half)<1e-6 and math.abs(line.endPoint[4]+150-half)<1e-6)
+    assert(not rawget(Minimap.lines,2).shown and not WorldMapFrame.lines[2].shown)
+    -- Une réponse réduite à l'origine ne doit pas engendrer de segment
+    -- fictif ni de lecture au-delà du dernier nœud après réouverture.
+    InCombatLockdown=function()return false end
+    ns.ResetNavigation()
+    assert(step(2,0)==3)
+    destinations[3].callback({at(0,0)})
+    step(2.25,20)
+    mapShown=false;step(2.5,20)
+    mapShown=true;step(2.75,45)
+    checkTrace(false,"aucun segment de longueur positive")
+    assert(#destinations==3 and calls==0)
+end
+
+function testNavigationDetour()
+    mapId=1412
+    C_Map.GetBestMapForUnit=function()return mapId end
+    pos=ns.World({uiMapId=mapId,frame="forever",x=42.2,y=86})
+    active[750]={{text="Peau",finished=false,numFulfilled=1,numRequired=4}}
+    local function resolve(n,why)
+        checkTrace(false,why.." : retrait de la cible précédente")
+        assert(#destinations==n)
+        local job=destinations[n]
+        local goal=ns.World(ns.Guidance().point)
+        assert(job.to.x==goal.x and job.to.y==goal.y)
+        job.callback({pos,goal});tick()
+        checkTrace(true,why)
+    end
+    send("PLAYER_LOGIN");tick();resolve(1,"quête")
+    local _,route,craft=windowWidgets()
+    craft.parent.buttons[1].scripts.OnClick(nil,"LeftButton");tick()
+    local detour=assert(ns.state.detour)
+    assert(detour.craft);resolve(2,"détour Craft")
+    local ghost=false
+    UnitIsGhost=function()return ghost end
+    send("PLAYER_DEAD");tick();checkTrace(false,"mort")
+    ghost=true;send("PLAYER_ALIVE");tick();checkTrace(false,"fantôme sans corps localisé")
+    C_DeathInfo={GetCorpseMapPosition=function()return {x=.39,y=.81} end}
+    tick();assert(ns.corpse);resolve(3,"retour au corps")
+    ghost=false;send("PLAYER_UNGHOST");tick()
+    assert(not ns.dead and ns.state.detour==detour);resolve(4,"résurrection avec détour")
+    route.parent.buttons[1].scripts.OnClick(nil,"LeftButton");tick()
+    assert(not ns.state.detour);resolve(5,"reprise de la quête")
+    assert(ns.state.cursor==1 and ns.rows[ns.aim.id].count==1 and not next(ns.state.manual) and calls==0)
 end
 
 function testMapLifecycle()
@@ -665,9 +1080,10 @@ function checkContext()
     local s=WoWRoadCharacterReport.sections
     assert(s.pet.data.spells[1].spellId==123 and s.talents.data.learned[1].rank==2)
     assert(s.hearthstone.data.ordinaryCount==1)
-    assert(s.flightPaths.retained and s.flightPaths.data.knownByNode[16] and not s.flightPaths.data.knownByNode[17])
+    assert(s.flightPaths.source=="session-snapshot" and s.flightPaths.data.knownByNode[16] and not s.flightPaths.data.knownByNode[17])
     local list=s.recipes.data.byProfession[197].learned
-    assert(s.recipes.retained and #list==1 and list[1].recipeId==100 and list[1].reagentsRetained)
+    assert(s.recipes.source=="session-snapshot" and not s.recipes.retained)
+    assert(#list==1 and list[1].recipeId==100 and list[1].reagentsRetained)
     assert(list[1].reagents[1].options[1].itemId==2589 and calls==0)
 end
 
@@ -683,7 +1099,7 @@ function testDynamicWalk()
     ns.arrow.tex.SetRotation=function(_,v) angle=v end
     ns.aim={id='walk',kind='arrive',point=point}
     local function tick(time,d,side,z)
-        pos=at(d,side,z); ns.NavTick(time); return #destinations
+        t=time;pos=at(d,side,z); ns.NavTick(t); return #destinations
     end
     local first=tick(0,0)
     destinations[first].callback({at(0),at(15),at(60),at(120)})
@@ -693,8 +1109,13 @@ function testDynamicWalk()
     assert(tick(11,54,22)==first and tick(11.25,54,0)==first,'écart bref')
     assert(tick(12,65,21)==first and tick(12.5,65,21)==first,'temporisation')
     assert(tick(12.75,65,21)==first+1,'écart persistant')
+    checkTrace(true,'début du recalcul')
     assert(tick(13,66,21)==first+1,'une seule demande en vol')
+    local mini,world=checkTrace(true,'ancien chemin pendant le recalcul')
     destinations[first+1].callback({at(65,21),at(100,21),at(120)})
+    tick(13.25,66,21)
+    local nextMini,nextWorld=checkTrace(true,'nouveau chemin')
+    assert(mini~=nextMini and world~=nextWorld,'le nouveau tracé remplace le précédent sur les deux cartes')
     assert(tick(14,71,75)==first+1,'délai de quatre secondes')
     assert(tick(16.75,71,75)==first+2,'recalcul si écart majeur')
     local obsolete=destinations[first+2]
@@ -702,6 +1123,7 @@ function testDynamicWalk()
     assert(tick(17,0)==first+3,'changement de destination immédiat')
     obsolete.callback({at(71,75),at(120)})
     tick(17.25,0)
+    checkTrace(false,'nouvel objectif, ancienne réponse ignorée')
     assert(ns.arrow.label.text:find('Direction estimée',1,true))
     destinations[first+3].callback({at(0),at(0,30),at(40,30,30),at(40,0,30),at(120,0,30)})
     tick(17.5,40)
