@@ -16,6 +16,11 @@ for _,o in pairs(S.byId or {}) do
     if o.tool then items[o.tool]=true end
     if o.skill then skills[o.skill]=true end
     if o.recipe then recipes[o.recipe]=true end
+    local condition=o.expireWhen
+    if condition then
+        if condition.skill then skills[condition.skill]=true end
+        if condition.recipe then recipes[condition.recipe]=true end
+    end
     for _,m in ipairs(o.materials or {}) do items[m.item]=true end
 end
 

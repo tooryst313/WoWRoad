@@ -522,6 +522,44 @@ function testFlexibleTrace()
     print('TRACE ET REPERE SYNCHRONISES OK')
 end
 
+function testCombatSpawn()
+    send("PLAYER_LOGIN")
+    local a={uiMapId=1411,frame="era",x=45,y=69}
+    local b={uiMapId=1411,frame="era",x=46.2,y=69}
+    local o={id="chasse",questId=788,kind="objective",index=1,point=a,spawns={b},label="Chasse"}
+    ns.route.groups[1].objectives={o};ns.rows={[o.id]={count=0,need=3}};ns.aim=o
+    local aw,bw=ns.World(a),ns.World(b)
+    local combat=false
+    InCombatLockdown=function()return combat end
+    local function step(now,offset)
+        t=now
+        pos={x=aw.x,y=aw.y-offset,c=aw.c,map=1411}
+        ns.NavTick(now,true)
+    end
+    step(1,20)
+    assert(#destinations==1 and destinations[1].to.y==aw.y)
+    destinations[1].callback({pos,aw})
+    step(1.25,20);checkTrace(true,"chemin initial vers A")
+    combat=true
+    local geo=ns.ObjectiveGeometry(o)
+    for i,offset in ipairs({40,10,20}) do
+        step(1.25+i,offset)
+        checkTrace(true,"même quête, combat et changement de point possible")
+        assert(#destinations==1 and geo.chosen.point==a and ns.arrow:IsShown())
+        assert(ns.arrow.label.text:find("Chemin"))
+    end
+    assert(geo.points[1].visitedAt and not geo.points[2].visitedAt)
+    combat=false
+    step(5,20)
+    assert(#destinations==2 and destinations[2].to.y==bw.y and geo.chosen.point==b)
+    destinations[2].callback({pos,bw})
+    step(5.25,20);checkTrace(true,"reprise vers B")
+    combat=true
+    ns.aim={id="autre",kind="arrive",point=a}
+    step(6,20);checkTrace(false,"vrai changement d'objectif en combat")
+    assert(#destinations==2 and calls==0)
+end
+
 function testNavigationFrames()
     send("PLAYER_LOGIN")
     local point={uiMapId=1411,frame="era",x=45,y=69}
@@ -872,8 +910,8 @@ function testNavigationDetour()
         checkTrace(true,why)
     end
     send("PLAYER_LOGIN");tick();resolve(1,"quête")
-    local _,route,craft=windowWidgets()
-    craft.parent.buttons[1].scripts.OnClick(nil,"LeftButton");tick()
+    local _,route=windowWidgets()
+    route.parent.buttons[2].scripts.OnClick(nil,"LeftButton");tick()
     local detour=assert(ns.state.detour)
     assert(detour.craft);resolve(2,"détour Craft")
     local ghost=false

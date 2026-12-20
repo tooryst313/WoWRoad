@@ -13,8 +13,12 @@ local function pickup(o)
         and type(o.quantity)=="number" and o.quantity>0 and o.quantity%1==0
 end
 local byId,questTitles,craftRows = {},{},{}
-for _, g in ipairs(route.groups) do
-    for _, o in ipairs(g.craft) do craftRows[#craftRows+1]={group=g.id,row=o} end
+S.craftGroup={}
+for index, g in ipairs(route.groups) do
+    for _, o in ipairs(g.craft) do
+        craftRows[#craftRows+1]=o
+        S.craftGroup[o.id]=index
+    end
     for _, list in ipairs({g.objectives, g.craft, g.optionalAccepts or {},g.optionalTurnins or {}}) do
         for _, o in ipairs(list) do
             byId[o.id] = o
@@ -50,6 +54,7 @@ function S.Open(character)
     S.state.products = S.state.products or {}
     S.state.acquired = S.state.acquired or {}
     S.state.collected = S.state.collected or {}
+    S.state.expired = S.state.expired or {}
     -- Une première lecture des sacs n'est pas un gain, même après reconnexion.
     S.baselines={}
 end
@@ -59,7 +64,7 @@ function S.Restart()
     local st=S.state
     st.cursor,st.selected,st.detour=1,nil,nil
     st.groups,st.manual,st.pending,st.products={},{},{},{}
-    st.collected,st.acquired,S.baselines={},{},{}
+    st.collected,st.acquired,st.expired,S.baselines={},{},{},{}
     S.ResetWaypoints()
     S.Record("reprise",1)
 end
@@ -72,17 +77,38 @@ function S.Record(kind, value)
     if #events > 300 then table.remove(events,1) end
 end
 
-local function observeCollection(o,obs)
+local function expired(o,obs)
+    local condition=o.expireWhen
+    local st,id=S.state,o.id
+    if st.expired[id] then return true end
+    local rank=condition.skill and obs.skills[condition.skill]
+    if not ((type(rank)=="number" and rank>=condition.minSkill) or
+            (condition.recipe and obs.recipes[condition.recipe]==true)) then return false end
+    -- Une validation déjà mémorisée reste une réussite.
+    local record=st.collected[id]
+    if st.manual[id] or st.acquired[id] or st.products[id] or
+        (record and record.count>=o.quantity) then return false end
+    st.expired[id]=true
+    st.pending[id],S.baselines[id]=nil,nil
+    return true
+end
+
+local function observeCollection(o,obs,remaining,eligible)
     if o.tracking~="collect" then return end
     local totals=S.state.collected
     local record=totals[o.id]
     if not record then record={count=0};totals[o.id]=record end
+    if not eligible then S.baselines[o.id]=nil;return end
     local n=obs.items[o.item]
     local before=S.baselines[o.id]
     if n==nil or (before==nil and record.last~=nil and record.last~=n) then
         record.partial=true
-    elseif before~=nil and n>before then
-        record.count=record.count+n-before
+    elseif before~=nil and n>before and record.count<o.quantity then
+        -- craftRows suit déjà l'ordre de la route. Le solde ne vaut que pour ce relevé.
+        local gain=remaining[o.item] or (n-before)
+        local credit=math.min(gain,o.quantity-record.count)
+        record.count=record.count+credit
+        remaining[o.item]=gain-credit
     end
     S.baselines[o.id]=n
     if n~=nil then record.last=n end
@@ -163,6 +189,7 @@ end
 function S.Evaluate(o, obs)
     local done, count, need, note
     local q = (obs.quests or {})[o.questId]
+    if o.expireWhen and S.state.expired[o.id] then return nil,nil,nil,"expirée" end
     if S.state.manual[o.id] then return true,nil,nil,"confirmé" end
     if S.state.acquired[o.id] then
         if pickup(o) then return true,o.quantity,o.quantity,"acquisition confirmée" end
@@ -263,11 +290,6 @@ local function localOffers(cursor,pos)
 end
 
 function S.OffersChanged()
-    if S.watchCraftPosition then
-        local position=S.Position()
-        if (position and not S.craftPosition) or (S.craftPosition and not position)
-            or (position and S.Distance(position,S.craftPosition)>10) then return true end
-    end
     if not S.watchOffers then return false end
     local nextOffers=localOffers(S.state.cursor,S.Position())
     if #nextOffers~=#S.localOffers then return true end
@@ -292,41 +314,35 @@ local function available(o,obs)
     return true
 end
 
+local function showCraft(o,here)
+    local list=here and S.craftHere or S.pendingRows
+    list[#list+1]=o
+end
+
 local function trackCraft(current,obs)
     local st=S.state
+    local remaining={}
     S.craftHere,S.pendingRows={},{}
-    S.craftPosition,S.watchCraftPosition=obs.position,false
-    for _,entry in ipairs(craftRows) do
-        local o=entry.row
-        local here=current and current.id==entry.group
-        if here or st.groups[entry.group]=="done" or st.pending[o.id] then
-            observeCollection(o,obs)
+    -- Un seul passage dans l'ordre des acquisitions, quel que soit le panneau.
+    for _,o in ipairs(craftRows) do
+        local group=route.groups[S.craftGroup[o.id]]
+        local here=current==group
+        -- La preuve peut être disponible avant l'arrivée au groupe concerné.
+        local retired=o.expireWhen and expired(o,obs)
+        if not retired and (here or st.groups[group.id]=="done" or st.pending[o.id]) then
+            local visible=available(o,obs)
+            observeCollection(o,obs,remaining,visible)
             if (o.tracking=="acquire" or o.watch=="budget") and (obs.items[o.item] or 0)>=o.quantity then
                 st.acquired[o.id]=st.acquired[o.id] or obs.at
             end
             local done=S.Evaluate(o,obs)
             if done and o.kind=="product" then st.products[o.id]=st.products[o.id] or obs.at end
-            local visible=available(o,obs)
             st.pending[o.id]=visible and not done or nil
-            if st.pending[o.id] then S.pendingRows[#S.pendingRows+1]=o end
-            local carry=false
-            if not here and st.pending[o.id] then
-                -- Les offres réapparaissent au retour sur le lieu. Le crédit
-                -- d'une quête acceptée reste visible au-delà de son groupe.
-                carry=o.watch=="credit" or o.watch=="turnin"
-                    or (o.kind=="book" and (obs.items[o.item] or 0)>0)
-                    or (o.kind=="item" and not o.recipe and o.skill and
-                        (obs.skills[o.skill] or 0)>0 and obs.items[o.item]==0)
-                if o.watch=="accept" and o.point then
-                    S.watchCraftPosition=true
-                    carry=obs.position and S.Distance(obs.position,S.World(o.point))<=100
-                end
-            end
-            if (here and visible) or carry then S.craftHere[#S.craftHere+1]=o end
+            if st.pending[o.id] then showCraft(o,here) end
         end
     end
     local d=st.detour
-    if d and d.craft and (not st.craft or (byId[d.id] and not st.pending[d.id])) then S.Detour(nil) end
+    if d and d.craft and byId[d.id] and not st.pending[d.id] then S.Detour(nil) end
 end
 
 -- A pickup may happen before the planned visit, including while the
@@ -356,11 +372,20 @@ end
 
 function S.Refresh(obs)
     local st=S.state
-    S.obs=obs
+    -- Garder le dernier relevé lisible pendant le retour au corps.
+    S.obs=S.dead and S.obs or obs
     S.rows={}
     S.opportunities={}
     if S.dead then
-        S.craftHere,S.pendingRows,S.localOffers={},{},{}
+        S.localOffers={}
+        -- Au rechargement en fantôme, relire les activités en attente sans
+        -- enregistrer de gain, de validation ou d'expiration.
+        if not S.craftHere then
+            S.craftHere,S.pendingRows={},{}
+            for _,o in ipairs(craftRows) do
+                if st.pending[o.id] and not st.expired[o.id] then showCraft(o,S.craftGroup[o.id]==st.cursor) end
+            end
+        end
         return route.groups[st.cursor]
     end
     while route.groups[st.cursor] do
@@ -414,7 +439,7 @@ function S.Refresh(obs)
         if not o or not S.Destination(o) then return false end
         local row=S.rows[o.id]
         if row then return not row.done and not row.locked end
-        return st.craft and S.Pending(o) and not S.Evaluate(o,obs)
+        return S.Pending(o)
     end
     local aim=st.selected and byId[st.selected]
     if not usable(aim) then

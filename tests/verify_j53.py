@@ -55,6 +55,24 @@ def fixture():
         ])
 
 
+def craft_fixture():
+    sample = fixture()
+    first, second, third = sample["groups"][:3]
+    point = first["craft"][0]["point"]
+    def collect(key, **extra):
+        return row(key, "item", point, item=2318, quantity=10, tracking="collect", **extra)
+    first["craft"] = [collect("older", expireWhen=dict(skill=165, minSkill=10))]
+    second["craft"] = [
+        collect("current"),
+        row("stockA", "item", item=2318, quantity=10),
+        row("stockB", "item", item=2318, quantity=10),
+        row("pattern", "item", point, item=6325, quantity=1, tracking="acquire", expireWhen=dict(recipe=7751)),
+        row("locked", "item", item=2589, quantity=5, tracking="collect", requires=["antur"]),
+    ]
+    third["craft"] = [collect("later", expireWhen=dict(recipe=7751))]
+    return sample
+
+
 def delivery_fixture():
     sample = fixture()
     spot = sample["groups"][0]["objectives"][0]["point"]
@@ -80,6 +98,16 @@ def delivery_fixture():
 
 def invalid_cases(sample):
     changes = [
+        (0,"objectives",0,dict(expireWhen=dict(recipe=3275))),
+        (1,"optionalAccepts",0,dict(expireWhen=dict(skill=393,minSkill=10))),
+        (0,"craft",2,dict(expireWhen=None)),
+        (0,"craft",2,dict(expireWhen=[dict(recipe=3275)])),
+        (0,"craft",2,dict(expireWhen={})),
+        (0,"craft",2,dict(expireWhen=dict(recipe=True))),
+        (0,"craft",2,dict(expireWhen=dict(skill=393))),
+        (0,"craft",2,dict(expireWhen=dict(skill=393,minSkill=0))),
+        (0,"craft",2,dict(expireWhen=dict(skill=393,minSkill=10,recipe=3275))),
+        (0,"craft",2,dict(expireWhen=dict(recipe=3275,priority=1))),
         (0,"craft",1,dict(tracking="stock?")),
         (0,"craft",2,dict(tracking=True)),
         (0,"craft",3,dict(unitPrice=0)),
@@ -165,7 +193,18 @@ def main():
             simulate(package, runtime, departing, "visite")
             for scenario in ("acquisitions", "annexes", "manuel"):
                 simulate(package, runtime, delivery_fixture(), scenario)
-            print(runtime.__name__, len(cases) + 4, "scénarios réussis")
+            for scenario in ("fifo", "expiration", "activation", "affichage", "mortCraft"):
+                simulate(package, runtime, craft_fixture(), scenario)
+            backlog = fixture()
+            backlog["groups"][0]["craft"] = [
+                row("step1", "skill", skill=393, quantity=1),
+                row("step2", "item", sample["groups"][0]["craft"][0]["point"],
+                    item=6325, quantity=1, tracking="acquire", expireWhen=dict(recipe=7751)),
+                row("step3", "skill", skill=393, quantity=2),
+                row("extra", "item", item=2318, quantity=5, tracking="collect"),
+            ]
+            simulate(package, runtime, backlog, "attente")
+            print(runtime.__name__, len(cases) + 10, "scénarios réussis")
             if args.route:
                 data = json.loads(args.route.read_bytes())
                 route = data.get("route", data)

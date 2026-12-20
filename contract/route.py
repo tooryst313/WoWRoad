@@ -72,6 +72,10 @@ def watch_fields(row, craft):
     """Keep /1 fallback kinds usable even when the reader ignores these fields."""
     key, kind = row["id"], row["kind"]
     mode = row.get("watch")
+    if "expireWhen" in row:
+        condition = row["expireWhen"]
+        need(craft and isinstance(condition, dict) and set(condition) in ({"recipe"}, {"skill", "minSkill"}) and
+             all(integer(value) for value in condition.values()), f"{key} — condition expireWhen invalide.")
     if "tracking" in row:
         need(craft and kind == "item" and row["tracking"] in ("collect", "acquire") and
              "recipe" not in row, f"{key} — suivi de stock invalide.")

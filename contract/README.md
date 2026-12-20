@@ -19,7 +19,7 @@ Les champs supplémentaires conservent les formes d’action de la V1. Pour une 
 | `manual` principal, `watch = bag` | `questId`, `item` et `quantity` entiers positifs. Le stock, la quête prête ou rendue et, avec `index`, la ligne déjà achevée suffisent. Pour une conversion unitaire documentée, `includeCredit = true` additionne le crédit partiel et le stock si le total natif concorde. |
 | `optionalAccepts` | `showInGroup = true` sur une prise avec point étend sa visibilité au groupe courant, sous réserve du niveau, des dépendances et d’une place au journal lorsque la capacité est connue. Ailleurs la proximité s’applique. |
 | `optionalTurnins` | Liste de `turnin` avec point, affichés dans le groupe courant pour les quêtes actives ou prêtes et non rendues. Une prise facultative antérieure peut figurer dans `requires`. |
-| Craft, `item` | La réserve mesure le stock actuel. Pour `tracking = collect`, le cumul commence au premier relevé après activation et additionne les écarts positifs entre deux observations valides. Une interruption change la référence sans ajouter de gains. Pour `tracking = acquire`, le premier stock suffisant reste mémorisé. |
+| Craft, `item` | Sans `tracking`, chaque ligne lit le stock actuel. Avec `tracking = collect`, les gains observés sont répartis entre les collectes admissibles. Avec `tracking = acquire`, le premier stock suffisant reste mémorisé. |
 | Craft, `manual`, `watch = budget` | `item`, `quantity` et `unitPrice` en cuivres pour le calcul du solde manquant, sans point. La monnaie valide le budget. La possession du stock complet clôt le rappel. |
 | Craft, `manual`, `watch = recipe` | `recipe` désigne la recette à connaître. `skill` et `minSkill` peuvent préciser le seuil. |
 | Craft, `manual`, `watch = accept`, `credit` ou `turnin` | `questId` requis. Une offre peut préciser `minLevel`, `skill` avec `minSkill`, une recette déjà connue qui exclut l’offre et les dépendances principales. Le crédit suit le seuil de compétence, une ligne native ou l’état de quête. Le rendu attend la prise effective et le journal. |
@@ -34,6 +34,21 @@ Si le journal ne permet pas de trancher, un clic droit sur une ligne principale 
 ### Stocks et collecte cumulative
 
 Le stock `watch = bag` s’appuie sur un seul `index` natif éventuel. Le lecteur ne cumule pas les crédits de plusieurs lignes pour un même stock. La collecte cumulative des métiers observe les variations nettes des sacs, toutes origines confondues. Elle peut manquer un gain immédiatement consommé. Ni l’achat ni la fabrication ne sont attestés par la seule présence de l’objet.
+
+Pour un même objet, chaque hausse nette est attribuée une seule fois, dans l’ordre des groupes puis des lignes `collect` déjà actives, admissibles et incomplètes. Chacune reçoit au plus son manque. Un surplus ne se reporte pas sur une collecte future. À l’activation, à la reconnexion ou après une mesure indisponible, le premier relevé valide fixe la référence sans gain rétroactif. Une baisse du stock laisse les cumuls acquis.
+
+### Expiration des activités Craft
+
+Seules les lignes `craft` peuvent porter une condition facultative `expireWhen`. WoWPex choisit une des deux formes avec des entiers strictement positifs.
+
+| Condition | Expiration |
+|---|---|
+| `{"skill":165,"minSkill":10}` | Le rang observé en Travail du cuir atteint ou dépasse 10. |
+| `{"recipe":2152}` | La recette 2152 est connue. |
+
+Une mesure inconnue ou un changement de groupe ne suffit pas à faire expirer une ligne. Pour un besoin partagé, la condition doit rendre l’ensemble de la demande inutile. À défaut, WoWPex omet le champ.
+
+WoWRoad mémorise l’expiration dans la progression du personnage, même si la preuve précède le groupe concerné. Une réussite déjà mémorisée reste acquise. Les activités expirées quittent le suivi visible et le guidage avant la répartition des gains, sans valider l’objectif ni redistribuer les crédits passés. La route d’origine reste intacte. Une reprise à zéro de la route efface aussi les expirations.
 
 ## Rapport de personnage
 

@@ -268,7 +268,7 @@ def verify(package, module, route_json, report_path):
     from lupa import lua51
     craft = dict(id="learn", kind="skill", label="Apprendre", point=dict(site, x=43), skill=393, quantity=1)
     detour = {**lifecycle, "groups":[dict(lifecycle["groups"][0], craft=[craft])]}
-    navigation = ("testFlexibleTrace", "testDynamicWalk", "testCombatNavigation", "testNavigationDetour",
+    navigation = ("testFlexibleTrace", "testDynamicWalk", "testCombatNavigation", "testCombatSpawn", "testNavigationDetour",
                   "testNavigationFrames", "testNavigationRecovery", "testNavigationProgress", "testNavigationAltitude",
                   "testNavigationTrail", "testTraceGapCombat", "testTraceGapFree",
                   "testTraceGapReturn", "testTraceGapLateAnswer", "testTraceGapEdges")

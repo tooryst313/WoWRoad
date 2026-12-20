@@ -460,7 +460,11 @@ function S.NavTick(now,showArrow,deferFrame)
         if not deferFrame then render(pos,now,showArrow) end
         return
     end
-    local p=S.Waypoint(aim,pos,now)
+    local combat=InCombatLockdown()
+    -- Un autre point du même objectif invaliderait le tracé alors que
+    -- le moteur ne peut pas encore calculer son remplaçant.
+    local keep=combat and view.map==pos.map and (points or (pending and pending.line)) and view.point
+    local p=S.Waypoint(aim,pos,now,keep)
     S.DrawWorldQuests(p)
     local goal=p and S.World(p)
     if goal and goal.c~=pos.c then goal=nil end
@@ -488,7 +492,6 @@ function S.NavTick(now,showArrow,deferFrame)
     selectOverlays(pos,goal and p)
     view.active=goal~=nil or #outlines>0
     if not view.active then hideVisuals();return end
-    local combat=InCombatLockdown()
     if goal and not engine and not combat then
         local load=C_AddOns and C_AddOns.LoadAddOn
         if load then load("WoWRoad_Nav") end

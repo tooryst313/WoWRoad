@@ -1,6 +1,6 @@
 local _, S=...
 local tracker=CreateFrame("Frame")
-local routeBox,craftBox,craftCheck,showPending
+local routeBox,craftBox,lastGroup,lastOldest
 local window,position,moving
 local panelWidth,routeHeight,craftHeight,gap=370,298,190,4
 local windowHeight=routeHeight+craftHeight+gap
@@ -22,7 +22,7 @@ local function box(height,anchor,offset)
     f.title=label(f,"GameFontNormalLarge",12,-10)
     f.tip=label(f,"GameFontHighlightSmall",12,-34);f.tip:SetWidth(344)
     f.scroll=CreateFrame("ScrollFrame",nil,f,"UIPanelScrollFrameTemplate")
-    f.scroll:SetPoint("TOPLEFT",12,-70);f.scroll:SetPoint("BOTTOMRIGHT",-30,35)
+    f.scroll:SetPoint("TOPLEFT",12,-70);f.scroll:SetPoint("BOTTOMRIGHT",-30,height==craftHeight and 12 or 35)
     f.child=CreateFrame("Frame",nil,f.scroll);f.child:SetSize(324,1);f.scroll:SetScrollChild(f.child)
     f.buttons={};return f
 end
@@ -92,9 +92,10 @@ local function service(kind)
     end
     refresh()
 end
-local function rows(f,list,craft)
+local function rows(f,list)
     local y=0
     for i,o in ipairs(list) do
+        local craft=S.craftGroup[o.id]
         local done,count,need,note=S.Evaluate(o,S.obs)
         local state=S.rows[o.id] or {}
         if state.optional and o.kind=="turnin" then
@@ -102,7 +103,8 @@ local function rows(f,list,craft)
             if not (q and q.ready) then note="vérifier le crédit avant de rendre" end
         end
         local locked=state.locked or S.dead
-        local prefix=done and "✓ " or (locked and "· " or (o==S.aim and "› " or "○ "))
+        local aimed=S.aim and S.aim.id==o.id
+        local prefix=done and "✓ " or (locked and "· " or (aimed and "› " or "○ "))
         local objectiveLabel, nativeCount=o.label,false
         if o.kind=="objective" and (not o.acquisition or note=="journal") then
             -- Même couple quête/indice que S.Evaluate, jamais le suffixe QuestieDB.
@@ -119,14 +121,19 @@ local function rows(f,list,craft)
             end
         end
         local confirm=not craft and not locked and S.CanConfirm(o,done,state.optional)
-        local text=prefix..(state.optional and "Facultatif · " or "")..objectiveLabel
+        local tag=state.optional and "Facultatif · " or ""
+        if craft then
+            tag=f==routeBox and "Craft · " or (craft==S.state.cursor and "En cours · " or "G"..craft.." · ")
+        end
+        local text=prefix..tag..objectiveLabel
         if not nativeCount and (need or (o.kind=="objective" and not (done and o.acquisition))) then text=text.."   "..(count or "?").."/"..(need or o.quantity or "?") end
         if note then text=text.."  ("..note..")" end
         if confirm and (o.kind=="accept" or o.kind=="turnin" or o.acquisition or o.watch=="bag") then
             text=text.." · Clic droit pour confirmer cette ligne"
         end
-        y=row(f,i,y,text,done and {.53,.82,.59} or (locked and {.65,.65,.65} or {1,.94,.79}),function(_,mouse)
-            if locked or done or (craft and not S.state.craft) then return end
+        local color=done and {.53,.82,.59} or locked and {.65,.65,.65} or craft and {.47,.88,1} or {1,.94,.79}
+        y=row(f,i,y,text,color,function(_,mouse)
+            if locked or done then return end
             if mouse=="RightButton" and (confirm or (craft and o.kind=="manual" and not o.watch)) then
                 S.state.manual[o.id]=true;S.Record("confirmation",o.id)
             elseif mouse=="LeftButton" then
@@ -144,6 +151,11 @@ local function rows(f,list,craft)
 end
 function S.Paint()
     local st=S.state;local g=S.route.groups[st.cursor];local n=#S.route.groups
+    if lastGroup~=st.cursor then
+        lastGroup=st.cursor
+        routeBox.scroll:SetVerticalScroll(0)
+        if not st.craft then craftBox.scroll:SetVerticalScroll(0) end
+    end
     routeBox.title:SetText(g and (st.cursor.."/"..n.."  "..g.name) or "Parcours terminé")
     local nextGroup=S.route.groups[st.cursor+1]
     routeBox.tip:SetText(st.detour and ("Détour · "..st.detour.label) or (g and (g.instruction~="" and g.instruction or ("Suite · "..(nextGroup and nextGroup.name or "fin"))) or "Niveau et quêtes consignés dans le rapport local."))
@@ -152,16 +164,22 @@ function S.Paint()
     end
     routeBox.action:SetText(st.detour and "Reprendre" or "Vendeur")
     routeBox.bags:SetText(S.obs.free==0 and "|cffff7050Sacs pleins|r" or ((S.obs.free or "?").." places libres"..(S.obs.slots and (" / "..S.obs.slots) or "")))
-    local objectives={}
+    local objectives,craft={},{}
     for _,o in ipairs(g and g.objectives or {}) do objectives[#objectives+1]=o end
     for _,o in ipairs(S.opportunities) do objectives[#objectives+1]=o end
+    local current=st.craft and objectives or craft
+    for _,o in ipairs(S.craftHere) do current[#current+1]=o end
     rows(routeBox,objectives)
-    craftCheck:SetChecked(st.craft)
+    craftBox.check:SetChecked(st.craft)
+    -- Les activités précédentes continuent d'être suivies dans l'ordre de la route.
+    local oldest=S.pendingRows[1]
+    if oldest~=lastOldest and #craft==0 then craftBox.scroll:SetVerticalScroll(0) end
+    lastOldest=oldest
+    if oldest then craft[#craft+1]=oldest end
     local pending=#S.pendingRows
-    local list=st.craft and (showPending and S.pendingRows or S.craftHere) or {}
-    craftBox.tip:SetText(st.craft and (showPending and "Objectifs métiers en attente" or (#list==0 and "Aucun objectif métier dans ce groupe." or "Stocks observés dans les sacs")) or "Suivi métiers suspendu")
-    craftBox.action:SetText(showPending and "Secteur actuel" or ("En attente ("..pending..")"))
-    rows(craftBox,list,true)
+    local waiting=pending>1 and ("Plus ancienne sur "..pending.." en attente") or ("En attente ("..pending..")")
+    craftBox.tip:SetText("Groupe actuel ("..#S.craftHere..")  ·  "..waiting)
+    rows(craftBox,craft)
 end
 local function build()
     WoWRoadCharacter.window=WoWRoadCharacter.window or {}
@@ -175,13 +193,18 @@ local function build()
     routeBox=box(routeHeight,window,0);craftBox=box(craftHeight,routeBox,-gap)
     addDragHandle(routeBox,0)
     addDragHandle(craftBox,38)
-    craftBox.title:SetText("Craft");craftCheck=CreateFrame("CheckButton",nil,craftBox,"UICheckButtonTemplate")
+    craftBox.title:SetText("Craft")
+    local craftCheck=CreateFrame("CheckButton",nil,craftBox,"UICheckButtonTemplate")
+    craftBox.check=craftCheck
     craftCheck:SetSize(24,24);craftCheck:SetPoint("TOPRIGHT",-9,-6)
+    local option=craftBox:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
+    option:SetPoint("RIGHT",craftCheck,"LEFT",-3,0)
+    option:SetText("Dans le panneau principal")
     craftCheck:SetScript("OnClick",function(self)
         if S.dead then self:SetChecked(S.state.craft);return end
         S.state.craft=self:GetChecked() and true or false
-        if not S.state.craft and S.state.detour and S.state.detour.craft then S.Detour(nil) end
-        refresh()
+        craftBox.scroll:SetVerticalScroll(0)
+        S.Paint()
     end)
     routeBox.bags=routeBox:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
     routeBox.bags:SetPoint("BOTTOMRIGHT",-12,14)
@@ -194,8 +217,6 @@ local function build()
         elseif open and not InCombatLockdown() then open(p.uiMapId) end
     end)
     routeBox.map:SetPoint("LEFT",routeBox.action,"RIGHT",6,0);routeBox.map:SetSize(60,22)
-    craftBox.action=button(craftBox,"En attente",function() showPending=not showPending;S.Paint() end)
-    craftBox.action:SetPoint("BOTTOMLEFT",12,8);craftBox.action:SetSize(128,22)
     local arrow=CreateFrame("Frame",nil,UIParent);S.arrow=arrow
     arrow:SetSize(44,44);arrow:SetPoint("TOP",0,-95)
     arrow.tex=arrow:CreateTexture(nil,"ARTWORK");arrow.tex:SetAllPoints()
@@ -243,11 +264,9 @@ SlashCmdList.WOWROAD=function(msg)
     elseif msg=="équipement" then S.Rewards()
     elseif msg:match("^composant %d+$") then
         local id=msg:match("%d+")
-        if S.state.craft then
-            local v=S.Near("item:"..id)
-            if v then v.craft=true;S.Detour(v);refresh()
-            else print("WoWRoad · Aucun vendeur documenté pour #"..id..". Consultez les stocks de Craft.") end
-        else print("WoWRoad · Activez Craft pour ce détour.") end
+        local v=S.Near("item:"..id)
+        if v then v.craft=true;S.Detour(v);refresh()
+        else print("WoWRoad · Aucun vendeur documenté pour #"..id..". Consultez les stocks de Craft.") end
     elseif msg=="vol" then service("flightmaster")
     elseif msg=="auberge" then service("innkeeper")
     elseif msg=="reprise" then S.Detour(nil);refresh()

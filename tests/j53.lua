@@ -194,17 +194,19 @@ elseif cas=="ancienne" then
     matchAntur("p1656")
 elseif cas=="continuité" then
     local panel,craft=login()
-    press(craft.buttons[1])
+    press(panel.buttons[2])
     assert(S.state.detour and not pin(700))
     hand()
     assert(not S.state.detour and S.Pending(S.byId.learn))
     matchAntur("antur")
+    assert(text(craft,1):find("G1 · learn"))
     press(craft.buttons[1])
     assert(S.state.detour and not pin(1656))
     press(panel.buttons[1])
     assert(not S.state.detour)
     matchAntur("antur")
-    press(craft.buttons[1])
+    press(panel.buttons[2])
+    aim("fish")
     skills[356]=1
     sync("SKILL_LINES_CHANGED")
     assert(not S.state.detour and not S.Pending(S.byId.fish))
@@ -213,10 +215,146 @@ elseif cas=="continuité" then
     press(panel.buttons[1])
     assert(not S.state.detour)
     matchAntur("antur")
+elseif cas=="affichage" then
+    local panel,craft=login()
+    local st=S.state
+    local function visible(box)
+        local count=0
+        for _,button in ipairs(box.buttons) do if button:IsShown() then count=count+1 end end
+        return count
+    end
+    local function toggle(value)
+        local obs=S.obs
+        craft.check:SetChecked(value);press(craft.check)
+        assert(st.craft==value and S.obs==obs)
+    end
+    assert(craft.check:GetChecked() and text(panel,2):find("Craft · older") and visible(craft)==0)
+    press(panel.buttons[2],"RightButton")
+    assert(not st.manual.older and not st.detour)
+    press(panel.buttons[2]);aim("older")
+    local detour=st.detour
+    toggle(false)
+    assert(st.detour==detour and visible(panel)==1 and visible(craft)==1 and text(craft,1):find("En cours · older"))
+    press(panel.action);aim("exit")
+    stock[2318]=6;sync("BAG_UPDATE_DELAYED");hand()
+    assert(visible(panel)==1 and visible(craft)==5 and text(craft,1):find("En cours · current"))
+    assert(text(craft,5):find("G1 · older") and text(craft,5):find("6/10"))
+    press(craft.buttons[1]);aim("current")
+    stock[2318]=12;sync("BAG_UPDATE_DELAYED")
+    assert(st.collected.older.count==10 and st.collected.current.count==2)
+    assert(visible(craft)==2 and text(craft,1):find("2/10") and #S.pendingRows==0)
+    S.Open(WoWRoadCharacter);sync("PLAYER_ENTERING_WORLD")
+    assert(not craft.check:GetChecked() and visible(panel)==1)
+    toggle(true);aim("current")
+    assert(visible(craft)==0 and visible(panel)==3 and text(panel,2):find("Craft · current"))
+    known[7751]=true;stock[2318]=20;sync("BAG_UPDATE_DELAYED")
+    assert(st.expired.pattern and not st.detour and visible(craft)==0 and visible(panel)==1)
+    aim("antur")
+elseif cas=="mortCraft" then
+    local panel,craft=login()
+    stock[2318]=6;sync("BAG_UPDATE_DELAYED");hand()
+    local st=S.state
+    local function visible()
+        assert(panel.buttons[2]:IsShown() and text(panel,2):find("Craft · current"))
+        assert(craft.buttons[1]:IsShown() and text(craft,1):find("G1 · older") and text(craft,1):find("6/10"))
+        assert(st.cursor==2 and st.collected.older.count==6 and st.collected.current.count==0)
+    end
+    visible()
+    local dead,ghost=true,false
+    UnitIsDeadOrGhost=function()return dead end
+    UnitIsGhost=function()return ghost end
+    sync("PLAYER_DEAD");visible()
+    press(craft.buttons[1]);press(panel.buttons[2]);assert(not st.detour)
+    ghost=true;sync("PLAYER_ALIVE");visible()
+    stock[2318]=12;skills[165]=10;sync("BAG_UPDATE_DELAYED");visible()
+    assert(not st.expired.older and not next(st.manual))
+    stock[2318]=6;skills[165]=nil
+    -- Un rechargement en fantôme ne conserve pas les listes d'affichage.
+    S.craftHere,S.pendingRows,S.obs=nil,nil,nil
+    S.Open(WoWRoadCharacter);sync("PLAYER_ENTERING_WORLD");visible()
+    dead,ghost=false,false;sync("PLAYER_UNGHOST");visible()
+    stock[2318]=12;sync("BAG_UPDATE_DELAYED")
+    assert(st.collected.older.count==10 and st.collected.current.count==2 and not craft.buttons[1]:IsShown())
+elseif cas=="attente" then
+    local panel,craft=login()
+    hand()
+    assert(#S.pendingRows==4 and #craft.buttons==1)
+    assert(text(craft,1):find("G1 · step1") and text(panel,2):find("Craft · fish"))
+    craft.check:SetChecked(false);press(craft.check)
+    assert(#craft.buttons==2 and text(craft,1):find("En cours · fish") and text(craft,2):find("G1 · step1"))
+    craft.check:SetChecked(true);press(craft.check)
+    stock[2318]=3;sync("BAG_UPDATE_DELAYED")
+    assert(S.state.collected.extra.count==3 and text(craft,1):find("step1"))
+    skills[393]=1;sync("SKILL_LINES_CHANGED")
+    assert(text(craft,1):find("G1 · step2") and not craft.buttons[2]:IsShown())
+    press(craft.buttons[1]);aim("step2")
+    skills[393]=2;sync("SKILL_LINES_CHANGED")
+    assert(#S.pendingRows==2 and text(craft,1):find("step2"))
+    known[7751]=true;sync("SPELLS_CHANGED")
+    assert(S.state.expired.step2 and not S.state.detour)
+    assert(text(craft,1):find("extra") and text(craft,1):find("3/5"))
+    press(craft.buttons[1]);aim("antur")
+    novice()
+    assert(text(craft,1):find("G1 · extra") and not craft.buttons[2]:IsShown())
+    stock[2318]=5;sync("BAG_UPDATE_DELAYED")
+    assert(text(craft,1):find("G2 · fish"))
+    skills[356]=1;sync("SKILL_LINES_CHANGED")
+    assert(#S.pendingRows==0 and not craft.buttons[1]:IsShown() and S.state.cursor==3)
+elseif cas=="fifo" or cas=="expiration" then
+    local _,craft=login()
+    local st=S.state
+    local function eval(id)return S.Evaluate(S.byId[id],S.obs)end
+    stock[2318]=6;sync("BAG_UPDATE_DELAYED")
+    hand()
+    local older,current=st.collected.older,st.collected.current
+    assert(older.count==6 and current.count==0 and not st.collected.later)
+    assert(select(2,eval("stockA"))==6 and select(2,eval("stockB"))==6)
+    if cas=="expiration" then
+        press(craft.buttons[1]);aim("older")
+        skills[165]=10;known[7751]=true;stock[6325]=1
+    end
+    stock[2318]=12;sync("BAG_UPDATE_DELAYED")
+    if cas=="expiration" then
+        assert(older.count==6 and current.count==6)
+        assert(st.expired.older and not eval("older") and not S.Pending(S.byId.older))
+        assert(st.expired.pattern and not st.acquired.pattern and not eval("pattern"))
+        for _,list in ipairs({S.craftHere,S.pendingRows}) do
+            for _,o in ipairs(list) do assert(o.id~="older" and o.id~="pattern") end
+        end
+        assert(not st.detour and S.Guidance().id=="antur")
+        assert(S.route.groups[1].craft[1]==S.byId.older and S.byId.older.quantity==10)
+        skills[165]=nil;known[7751]=nil
+        S.Open(WoWRoadCharacter);sync("PLAYER_ENTERING_WORLD")
+        assert(st.expired.older and st.expired.pattern and not st.acquired.pattern)
+        novice()
+        assert(st.expired.later and not st.collected.later and not S.Pending(S.byId.later))
+        S.Restart();assert(not next(st.expired))
+    else
+        assert(older.count==10 and current.count==2 and eval("older"))
+        stock[2318]=2;sync("BAG_UPDATE_DELAYED");sync()
+        assert(older.count==10 and current.count==2 and select(2,eval("stockA"))==2)
+        skills[165]=11;stock[2318]=20;sync()
+        assert(eval("older") and not st.expired.older and current.count==10)
+        novice()
+        assert(st.collected.later.count==0)
+    end
+elseif cas=="activation" then
+    login()
+    stock[2318]=16;hand()
+    local totals=S.state.collected
+    assert(totals.older.count==10 and totals.current.count==0)
+    stock[2318]=18;stock[2589]=5;sync("BAG_UPDATE_DELAYED")
+    assert(totals.current.count==2 and totals.locked.count==0)
+    stock[2318]=20;stock[2589]=6;novice()
+    assert(totals.current.count==4 and totals.later.count==0 and totals.locked.count==0 and not totals.locked.partial)
+    stock[2318]=23;stock[2589]=7;sync("BAG_UPDATE_DELAYED")
+    assert(totals.current.count==7 and totals.later.count==0 and totals.locked.count==1)
+    stock[2318]=28;sync("BAG_UPDATE_DELAYED")
+    assert(totals.current.count==10 and totals.later.count==2)
 elseif cas=="sacs" then
     stock[2318]=5
     local panel,craft=login()
-    for _,i in ipairs({2,3,4})do press(craft.buttons[i]);assert(not S.state.detour) end
+    for _,i in ipairs({3,4,5})do press(panel.buttons[i]);assert(not S.state.detour) end
     local function eval(id)return S.Evaluate(S.byId[id],S.obs)end
     assert(not eval("price") and not eval("gather"))
     gold=20;sync("PLAYER_MONEY");assert(eval("price"))
@@ -254,19 +392,19 @@ elseif cas=="quêtes" then
     assert(#S.opportunities==1 and S.opportunities[1].id=="plans" and text(panel,2):find("Facultatif"))
     active[781]=nil;active[900]=nil;ready[900]=nil;known[44]=true;sync()
     assert(#S.opportunities==0 and not S.Pending(S.byId.credit) and not S.Pending(S.byId.hand))
-    local function visible(id)
-        for _,o in ipairs(S.craftHere) do if o.id==id then return true end end
+    local function inList(list,id)
+        for _,o in ipairs(list) do if o.id==id then return true end end
         return false
     end
     known[44]=false;sync("SPELLS_CHANGED")
     assert(not S.Pending(S.byId.offer)) -- journal encore plein
     C_QuestLog.GetMaxNumQuestsCanAccept=function()return 20 end
     sync()
-    assert(S.Pending(S.byId.offer) and not visible("offer"))
+    assert(S.Pending(S.byId.offer) and inList(S.pendingRows,"offer") and not inList(S.craftHere,"offer"))
     pos=S.World(S.byId.offer.point);tick()
-    assert(visible("offer"))
+    assert(inList(S.pendingRows,"offer") and not inList(S.craftHere,"offer"))
     pos=S.World(S.byId.nov.point);tick()
-    assert(not visible("offer"))
+    assert(inList(S.pendingRows,"offer") and not inList(S.craftHere,"offer"))
     active[99108]={line(3,3)};sync()
     assert(S.state.cursor==4 and not next(S.state.manual))
 elseif cas=="compteurs" then
@@ -297,13 +435,14 @@ elseif cas=="compteurs" then
     assert(S.Evaluate(bag,obs)==nil)
 elseif cas=="vie" then
     local panel,craft=login()
-    press(craft.buttons[1])
+    press(panel.buttons[2])
     local detour=S.state.detour
     local ghost,dead=false,true
     UnitIsGhost=function()return ghost end
     UnitIsDeadOrGhost=function()return dead or ghost end
     sync("PLAYER_DEAD")
     assert(S.dead and not S.arrow:IsShown() and S.state.cursor==1)
+    assert(panel.buttons[2]:IsShown() and text(panel,2):find("Craft · learn"))
     SlashCmdList.WOWROAD("repartir confirmer")
     SlashCmdList.WOWROAD("reprise")
     SlashCmdList.WOWROAD("ignorer confirmer")
@@ -313,6 +452,7 @@ elseif cas=="vie" then
     C_DeathInfo={GetCorpseMapPosition=function()return {x=.39,y=.81} end}
     tick()
     assert(S.corpse and S.arrow:IsShown() and S.arrow.label.text:find("Corps"))
+    assert(panel.buttons[2]:IsShown() and text(panel,2):find("Craft · learn"))
     assert(S.state.detour==detour and S.state.cursor==1 and not pin(700))
     local target=S.World(S.corpse.point)
     assert(math.abs(J53jobs[#J53jobs].to.x-target.x)<.001)
@@ -327,7 +467,7 @@ elseif cas=="reconnexion" then
     stock[2318]=5
     local panel,craft=login()
     stock[2318]=7;sync("BAG_UPDATE_DELAYED")
-    press(craft.buttons[1])
+    press(panel.buttons[2])
     local state=S.state
     assert(state.collected.gather.count==2)
     send("PLAYER_LEAVING_WORLD")

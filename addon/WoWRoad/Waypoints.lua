@@ -96,7 +96,7 @@ function S.IsSectorObjective(o)
     return o.kind=="objective" or (o.kind=="manual" and o.questId and o.spawns)
 end
 
-function S.Waypoint(aim,pos,now)
+function S.Waypoint(aim,pos,now,keep)
     if not aim or not aim.point then return S.Destination(aim) end
     -- Destination éditoriale conservée pour l'entrée de carte, les sentiers,
     -- et les intérieurs sans altitude. Aucun nouveau choix à l'aveugle.
@@ -108,6 +108,7 @@ function S.Waypoint(aim,pos,now)
         and now>=(chosen.refusedUntil or 0) then return chosen.point end
     obj.next=now+.5
     local fresh,freshDistance,currentDistance,oldest,oldestDistance,inside,insideDistance
+    local retain=false
     for _,candidate in ipairs(obj.points) do
         if S.SpawnEligible(aim,candidate,pos) then
             local d=S.Distance(pos,candidate.world)
@@ -116,6 +117,7 @@ function S.Waypoint(aim,pos,now)
             if reached and not candidate.inside then candidate.visitedAt=now end
             candidate.inside=reached
             if now>=(candidate.refusedUntil or 0) then
+                if candidate==chosen and candidate.point==keep then retain=true end
                 if reached then
                     if not inside or d<insideDistance then inside,insideDistance=candidate,d end
                 elseif not S.SpawnRecentlyVisited(candidate,now) then
@@ -130,6 +132,9 @@ function S.Waypoint(aim,pos,now)
             candidate.inside=false
         end
     end
+    -- Les visites restent enregistrées pendant le combat. Ne conserver
+    -- le point tracé que tant qu'il est admissible et non refusé.
+    if retain then return chosen.point end
     if fresh then
         obj.chosen=(currentDistance and freshDistance+math.min(HYSTERESIS,currentDistance*.1)>=currentDistance) and chosen or fresh
     else
