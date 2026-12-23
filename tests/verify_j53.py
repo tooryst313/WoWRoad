@@ -96,8 +96,52 @@ def delivery_fixture():
     return sample
 
 
+def remaining_fixture():
+    sample = fixture()
+    camp = sample["groups"][0]["objectives"][0]["point"]
+    away = dict(camp, x=25)
+
+    def group(key, kind, *actions, **fields):
+        return dict(id=key, type=kind, name="Ancienne consigne", instruction="", craft=[],
+                    objectives=list(actions)) | fields
+
+    sample["groups"] = [
+        group("hunt", "sector", row("caisses", "objective", camp, questId=401, index=1,
+                                     quantity=10, acquisition=True, item=99, spawns=[camp])),
+        group("read", "sector", row("lettre", point=camp, questId=402)),
+        group("pass", "camp", point=away, optionalAccepts=[
+            row("option", "accept", away, questId=407, minLevel=1)]),
+        group("returns", "camp", row("lettreFin", "turnin", camp, questId=402, requires=["lettre"]),
+              row("colisFin", "turnin", camp, questId=403),
+              row("caissesFin", "turnin", camp, questId=401, requires=["caisses"]),
+              instruction="Rends la lettre.\nVérifie les caisses.", instructionQuests=[402,401]),
+        group("walk", "travel", row("pont", "arrive", away)),
+        group("covered", "sector", row("courrier", "objective", away, questId=404, index=1)),
+        group("visit", "camp", row("premier", "accept", camp, questId=405, minLevel=1),
+              row("second", "accept", away, questId=406, minLevel=1),
+              optionalAccepts=[row("bonus", "accept", camp, questId=408, minLevel=1, showInGroup=True)]),
+        group("last", "sector", row("observer"), instruction="Vérifie le journal."),
+    ]
+    return sample
+
+
+def craft_chain():
+    sample = fixture()
+    first, second = sample["groups"][:2]
+    first["craft"].append(row("extension", watch="accept", questId=901, requires=["hand"]))
+    second["craft"].append(row("later", watch="accept", questId=902, requires=["hand"]))
+    validate(sample)
+    return sample
+
+
 def invalid_cases(sample):
     changes = [
+        (2,"objectives",0,dict(contour=[[42,70],[45,72],[46,70]])),
+        (3,"objectives",0,dict(indices=[1,1])),
+        (0,"craft",2,dict(tool=0)),
+        (0,"craft",9,dict(rewardAction="exit",rewardQuestId=701)),
+        (0,"craft",0,dict(fallbackFor=False)),
+        (0,"craft",2,dict(forRecipe=2152)),
         (0,"objectives",0,dict(expireWhen=dict(recipe=3275))),
         (1,"optionalAccepts",0,dict(expireWhen=dict(skill=393,minSkill=10))),
         (0,"craft",2,dict(expireWhen=None)),
@@ -115,6 +159,9 @@ def invalid_cases(sample):
         (0,"craft",3,dict(point=sample["groups"][0]["objectives"][0]["point"])),
         (0,"craft",4,dict(recipe="3275")),
         (0,"craft",6,dict(minSkill=-1)),
+        (0,"craft",6,dict(requires=["hand"])),
+        (1,"objectives",0,dict(requires=["hand"])),
+        (1,"craft",0,dict(requires=["hand"])),
         (0,"craft",7,dict(watch="bag")),
         (1,"optionalAccepts",0,dict(showInGroup=1)),
         (2,"optionalTurnins",0,dict(kind="accept")),
@@ -137,6 +184,7 @@ def invalid_cases(sample):
     return len(changes)
 
 
+SECTOR_CASES = ("choix", "combat-choix", "mixte")
 REPORT_CASES = ("xp", "sortie_etat", "sortie_metiers", "sortie_quetes", "recettes_session", "rapport_session")
 READER_CASES = ("continuité", "sacs", "quêtes", "compteurs", "vie", "sortie",
                 "zéros", "reconnexion", "journal", "réserve")
@@ -146,8 +194,16 @@ def simulate(package, runtime, route, case):
     """Chaque scénario démarre avec un journal et des observations indépendants."""
     vm = runtime.LuaRuntime(encoding=None)
     ns = vm.table()
-    vm.execute((ROOT / "tests/client.lua").read_bytes() +
-               b"\nJ53widgets=widgets;J53jobs=destinations;J53window=windowWidgets\n", ns)
+    client = (ROOT / "tests/client.lua").read_bytes()
+    if case in SECTOR_CASES:
+        run = vm.execute(client + b"\n" + (ROOT / "tests/secteur.lua").read_bytes(), ns)
+        for module in ("Groupes", "Observations", "Navigation", "Waypoints", "WorldQuests", "Interface"):
+            name = f"WoWRoad/{module}.lua"
+            vm.execute(package.read(name), b"WoWRoad", ns, name=name)
+        run(case.encode())
+        assert vm.globals()[b"calls"] == 0, case
+        return
+    vm.execute(client + b"\nJ53widgets=widgets;J53jobs=destinations;J53window=windowWidgets\n", ns)
     if case in REPORT_CASES:
         # La collecte doit aussi fonctionner sans route ni interface de guidage.
         modules = ("WoWRoad/Observations.lua", "WoWRoad/ReportContext.lua", "WoWRoad/Report.lua")
@@ -187,10 +243,12 @@ def main():
         if not args.fast:
             print("Contrôles généraux", verify(package, luajit21, None, None))
         for runtime in (luajit21, lua51):
-            cases = READER_CASES + REPORT_CASES
+            cases = READER_CASES + REPORT_CASES + SECTOR_CASES
             for case in cases:
                 simulate(package, runtime, sample, case)
             simulate(package, runtime, departing, "visite")
+            simulate(package, runtime, remaining_fixture(), "actions")
+            simulate(package, runtime, craft_chain(), "suite")
             for scenario in ("acquisitions", "annexes", "manuel"):
                 simulate(package, runtime, delivery_fixture(), scenario)
             for scenario in ("fifo", "expiration", "activation", "affichage", "mortCraft"):
@@ -204,7 +262,7 @@ def main():
                 row("extra", "item", item=2318, quantity=5, tracking="collect"),
             ]
             simulate(package, runtime, backlog, "attente")
-            print(runtime.__name__, len(cases) + 10, "scénarios réussis")
+            print(runtime.__name__, len(cases) + 12, "scénarios réussis")
             if args.route:
                 data = json.loads(args.route.read_bytes())
                 route = data.get("route", data)

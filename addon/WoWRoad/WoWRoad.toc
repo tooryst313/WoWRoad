@@ -2,7 +2,7 @@
 ## Title: WoWRoad
 ## Notes-frFR: Suivi de routes et navigation passive pour WoW Forever
 ## Author: WoWRoad et contributeurs Polestar
-## Version: 1.3.0
+## Version: 1.3.1
 ## X-Route-Schema: wowroad.route/1
 ## X-License: GPL-3.0-only
 ## SavedVariablesPerCharacter: WoWRoadCharacter, WoWRoadCharacterReport

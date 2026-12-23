@@ -35,14 +35,13 @@ local function nearby(pos,p,r)
 end
 -- Seules les coordonnées changent pendant la marche. Réutiliser les lignes
 -- et ne masquer que le surplus après avoir placé les nouveaux segments.
-local worldLines,miniLines,areaLines={shown=0},{shown=0},{shown=0}
+local worldLines,miniLines={shown=0},{shown=0}
 local function plot(pool,parent,i,x1,y1,x2,y2)
     local line=pool[i]
     if not line then
         line=parent:CreateLine(nil,"OVERLAY");pool[i]=line
-        line:SetThickness(pool==areaLines and 1 or 2)
-        if pool==areaLines then line:SetColorTexture(.38,.83,1,.62)
-        else line:SetColorTexture(1,.75,.22,.85) end
+        line:SetThickness(2)
+        line:SetColorTexture(1,.75,.22,.85)
     end
     line:SetStartPoint("TOPLEFT",parent,x1,-y1)
     line:SetEndPoint("TOPLEFT",parent,x2,-y2)
@@ -153,35 +152,20 @@ end
 
 -- Sélection des repères au rythme logique. Le rendu rapide ne consulte
 -- ni le journal, ni les autres points d'apparition.
-local outlines,marker={},nil
+local marker
 local function selectOverlays(pos,aimPoint)
-    local old=marker
+    local old,objective=marker,S.aim
     marker=nil
-    local n=0
-    local group=S.route.groups[S.state.cursor]
-    if group and pos and not S.dead then
-        for _,objective in ipairs(group.objectives) do
-            local row=S.rows[objective.id]
-            local point=objective.point
-            if S.IsSectorObjective(objective) and point and row and not row.done and not row.locked
-                and point.uiMapId==pos.map then
-                local geo=S.ObjectiveGeometry(objective)
-                if objective==S.aim and aimPoint then
-                    local selected=aimPoint==point and geo.points[1] or geo.chosen
-                    if selected and selected.point==aimPoint and S.SpawnEligible(objective,selected,pos) then
-                        marker=selected.world
-                    end
-                end
-                if #geo.outline>=3 and geo.points[1] and S.SpawnEligible(objective,geo.points[1],pos) then
-                    n=n+1
-                    if outlines[n]~=geo.outline then view.dirty=true end
-                    outlines[n]=geo.outline
-                end
-            end
+    local row=objective and S.rows[objective.id]
+    if pos and not S.dead and aimPoint and row and not row.done and not row.locked
+        and S.IsSectorObjective(objective) and objective.point and objective.point.uiMapId==pos.map then
+        local geo=S.ObjectiveGeometry(objective)
+        local selected=aimPoint==objective.point and geo.points[1] or geo.chosen
+        if selected and selected.point==aimPoint and S.SpawnEligible(objective,selected,pos) then
+            marker=selected.world
         end
     end
-    if n~=#outlines or old~=marker then view.dirty=true end
-    for i=n+1,#outlines do outlines[i]=nil end
+    if old~=marker then view.dirty=true end
 end
 
 -- Conserver aussi les segments qui traversent la minicarte sans sommet
@@ -246,13 +230,6 @@ local function drawMini(pos,rotation,force)
         end
     end
     finish(m,n)
-    n=0
-    for _,outline in ipairs(outlines) do
-        for i=1,#outline do
-            n=segment(areaLines,n,outline[i],outline[i%#outline+1])
-        end
-    end
-    finish(areaLines,n)
     if marker then
         local a,b=marker.x-pos.x,pos.y-marker.y
         if a*a+b*b<=radius*radius then return drawPin(project(a,b)) end
@@ -290,7 +267,7 @@ end
 local pending
 local GRACE=1
 local function hideVisuals()
-    finish(worldLines,0);finish(miniLines,0);finish(areaLines,0)
+    finish(worldLines,0);finish(miniLines,0)
     drawPin();S.arrow:Hide()
     miniLines.x,view.angle,view.dirty=nil,nil,true
 end
@@ -411,7 +388,7 @@ local function render(pos,now,showArrow)
         drawMini(pos,rotates and facing or 0,view.dirty)
         view.dirty=false
     elseif lost then
-        finish(miniLines,0);finish(areaLines,0);drawPin()
+        finish(miniLines,0);drawPin()
         view.dirty=true
     end
 end
@@ -464,7 +441,14 @@ function S.NavTick(now,showArrow,deferFrame)
     -- Un autre point du même objectif invaliderait le tracé alors que
     -- le moteur ne peut pas encore calculer son remplaçant.
     local keep=combat and view.map==pos.map and (points or (pending and pending.line)) and view.point
-    local p=S.Waypoint(aim,pos,now,keep)
+    local p,owner=S.Waypoint(aim,pos,now,keep)
+    if owner and owner~=aim then
+        -- La clé de navigation, la carte, le panneau et le rappel asynchrone
+        -- doivent tous désigner la ligne qui porte le point retenu.
+        aim=owner
+        S.aim,S.state.selected=owner,owner.id
+        S.Paint()
+    end
     S.DrawWorldQuests(p)
     local goal=p and S.World(p)
     if goal and goal.c~=pos.c then goal=nil end
@@ -490,7 +474,7 @@ function S.NavTick(now,showArrow,deferFrame)
     view.id,view.c,view.map=aim and aim.id,pos.c,pos.map
     view.point,view.sector=p,aim and S.IsSectorObjective(aim)
     selectOverlays(pos,goal and p)
-    view.active=goal~=nil or #outlines>0
+    view.active=goal~=nil or marker~=nil
     if not view.active then hideVisuals();return end
     if goal and not engine and not combat then
         local load=C_AddOns and C_AddOns.LoadAddOn

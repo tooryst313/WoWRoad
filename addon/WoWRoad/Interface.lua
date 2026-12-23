@@ -74,6 +74,10 @@ local function row(f,i,y,text,color,click)
         b:RegisterForClicks("LeftButtonUp","RightButtonUp")
         b.txt=label(b,"GameFontHighlightSmall",0,-2);b.txt:SetWidth(320)
     end
+    if not text then
+        b:Hide();b:SetScript("OnClick",nil);b.txt:SetText("")
+        return y
+    end
     b:ClearAllPoints();b:SetPoint("TOPLEFT",0,-y);b.txt:SetText(text)
     b.txt:SetTextColor(unpack(color));b:SetHeight(math.max(21,b.txt:GetStringHeight()+7))
     b:SetScript("OnClick",click);b:Show();return y+b:GetHeight()
@@ -92,12 +96,71 @@ local function service(kind)
     end
     refresh()
 end
+local function returned(o)
+    local q=o.questId and S.obs.quests[o.questId]
+    return o.questId and (S.state.history[o.questId] or (q and q.turned))
+end
+
+local function actionLabel(o,note)
+    if o.kind=="objective" and (not o.acquisition or note=="journal") then
+        local q=S.obs.quests[o.questId]
+        local native=q and q.active and q.rows and q.rows[o.index]
+        if native and type(native.text)=="string" and native.text:find("%S") then return native.text,true end
+    end
+    return o.label,false
+end
+
+local function heading(o)
+    if not o then return "Prérequis en attente" end
+    local status=S.rows[o.id]
+    local text=actionLabel(o,status and status.note)
+    if o.kind=="accept" or o.kind=="turnin" then text=text:gsub(" — .*$","") end
+    return text:match("^[^\n]+") or text
+end
+
+local function header(g)
+    local st=S.state
+    if S.dead then return "Guidage suspendu",S.corpse and "Fantôme · retour au corps" or "Reprise à la résurrection" end
+    local main,retired
+    for _,o in ipairs(g and g.objectives or {}) do
+        local row=S.rows[o.id]
+        if returned(o) then retired=true
+        elseif row and not row.done and not row.locked and (not main or st.selected==o.id) then main=o end
+    end
+    local aim=S.Guidance()
+    if st.detour or aim and S.rows[aim.id] and S.rows[aim.id].optional then
+        local tag=st.detour and "Détour · " or "Facultatif · "
+        return tag..heading(aim),g and ("Reprise · "..heading(main)) or "Parcours terminé"
+    end
+    if not g then return "Parcours terminé","Niveau et quêtes consignés dans le rapport local." end
+    local title=heading(aim or main)
+    if g.instructionQuests then
+        local kept,index={},0
+        for line in (g.instruction.."\n"):gmatch("([^\n]*)\n") do
+            index=index+1
+            local id=g.instructionQuests[index]
+            local q=S.obs.quests[id]
+            if id and not S.state.history[id] and not (q and q.turned) then
+                local needed=false
+                for _,o in ipairs(g.objectives) do
+                    if o.questId==id and S.rows[o.id] and not S.rows[o.id].done then needed=true end
+                end
+                if needed or not (q and q.active) then kept[#kept+1]=line end
+            end
+        end
+        if #kept>0 and index==#g.instructionQuests then return title,table.concat(kept,"\n") end
+    elseif not retired and g.instruction~="" then return title,g.instruction end
+    local following=S.NextRequired()
+    return title,following and ("Suite · "..heading(following)) or "Suite · fin"
+end
+
 local function rows(f,list)
     local y=0
     for i,o in ipairs(list) do
         local craft=S.craftGroup[o.id]
-        local done,count,need,note=S.Evaluate(o,S.obs)
         local state=S.rows[o.id] or {}
+        local done,count,need,note=state.done,state.count,state.need,state.note
+        if craft or state.optional or S.dead then done,count,need,note=S.Evaluate(o,S.obs) end
         if state.optional and o.kind=="turnin" then
             local q=S.obs.quests[o.questId]
             if not (q and q.ready) then note="vérifier le crédit avant de rendre" end
@@ -105,19 +168,14 @@ local function rows(f,list)
         local locked=state.locked or S.dead
         local aimed=S.aim and S.aim.id==o.id
         local prefix=done and "✓ " or (locked and "· " or (aimed and "› " or "○ "))
-        local objectiveLabel, nativeCount=o.label,false
-        if o.kind=="objective" and (not o.acquisition or note=="journal") then
-            -- Même couple quête/indice que S.Evaluate, jamais le suffixe QuestieDB.
-            local q=S.obs.quests and S.obs.quests[o.questId]
-            local native=q and q.active and q.rows and q.rows[o.index]
-            if native and type(native.text)=="string" and native.text:find("%S") then
-                objectiveLabel=native.text
-                -- Le libellé natif peut déjà contenir le compteur, avant ou après le texte.
-                if type(count)=="number" and type(need)=="number" then
-                    nativeCount=objectiveLabel:find("%f[%d]"..count.."%s*/%s*"..need.."%f[^%d]")~=nil
-                else
-                    nativeCount=objectiveLabel:find("%f[%d]%d+%s*/%s*%d+%f[^%d]")~=nil
-                end
+        if S.state.pinned==o.id then prefix=prefix.."[Fixé] " end
+        local objectiveLabel,nativeCount=actionLabel(o,note)
+        if nativeCount then
+            -- Le libellé natif peut déjà contenir le compteur.
+            if type(count)=="number" and type(need)=="number" then
+                nativeCount=objectiveLabel:find("%f[%d]"..count.."%s*/%s*"..need.."%f[^%d]")~=nil
+            else
+                nativeCount=objectiveLabel:find("%f[%d]%d+%s*/%s*%d+%f[^%d]")~=nil
             end
         end
         local confirm=not craft and not locked and S.CanConfirm(o,done,state.optional)
@@ -132,6 +190,7 @@ local function rows(f,list)
             text=text.." · Clic droit pour confirmer cette ligne"
         end
         local color=done and {.53,.82,.59} or locked and {.65,.65,.65} or craft and {.47,.88,1} or {1,.94,.79}
+        if not craft and done and returned(o) then text=nil end
         y=row(f,i,y,text,color,function(_,mouse)
             if locked or done then return end
             if mouse=="RightButton" and (confirm or (craft and o.kind=="manual" and not o.watch)) then
@@ -141,7 +200,15 @@ local function rows(f,list)
                     if o.point then S.Detour({id=o.id,label=o.label,point=o.point,craft=true}) end
                 else
                     if S.state.detour then S.Detour(nil) end
-                    S.state.selected=o.id;S.ResetWaypoints(o.id)
+                    local st,targets=S.state,S.sectorTargets
+                    if targets and targets[o] and targets.multiple then
+                        -- Un second clic libère le choix. En combat le guidage
+                        -- conserve le tracé courant tant qu'il reste valable.
+                        st.pinned=st.pinned~=o.id and o.id or nil
+                        if not (InCombatLockdown() and targets[S.aim]) then st.selected=o.id end
+                    else
+                        st.pinned=nil;st.selected=o.id
+                    end
                 end
             end
             refresh()
@@ -156,12 +223,9 @@ function S.Paint()
         routeBox.scroll:SetVerticalScroll(0)
         if not st.craft then craftBox.scroll:SetVerticalScroll(0) end
     end
-    routeBox.title:SetText(g and (st.cursor.."/"..n.."  "..g.name) or "Parcours terminé")
-    local nextGroup=S.route.groups[st.cursor+1]
-    routeBox.tip:SetText(st.detour and ("Détour · "..st.detour.label) or (g and (g.instruction~="" and g.instruction or ("Suite · "..(nextGroup and nextGroup.name or "fin"))) or "Niveau et quêtes consignés dans le rapport local."))
-    if S.dead then
-        routeBox.tip:SetText(S.corpse and "Fantôme · retour au corps" or "Guidage suspendu · reprise à la résurrection")
-    end
+    local title,tip=header(g)
+    routeBox.title:SetText(g and (st.cursor.."/"..n.."  "..title) or title)
+    routeBox.tip:SetText(tip)
     routeBox.action:SetText(st.detour and "Reprendre" or "Vendeur")
     routeBox.bags:SetText(S.obs.free==0 and "|cffff7050Sacs pleins|r" or ((S.obs.free or "?").." places libres"..(S.obs.slots and (" / "..S.obs.slots) or "")))
     local objectives,craft={},{}
@@ -191,6 +255,8 @@ local function build()
     window:SetScript("OnHide",stopMoving)
     placeWindow()
     routeBox=box(routeHeight,window,0);craftBox=box(craftHeight,routeBox,-gap)
+    routeBox.title:SetWidth(344);routeBox.title:SetWordWrap(false)
+    routeBox.tip:SetHeight(32)
     addDragHandle(routeBox,0)
     addDragHandle(craftBox,38)
     craftBox.title:SetText("Craft")
@@ -244,7 +310,7 @@ SlashCmdList.WOWROAD=function(msg)
         if S.navDiagnostic then print("WoWRoad · "..S.navDiagnostic) end
     elseif msg=="zone" then
         local o=S.Guidance()
-        print("WoWRoad · "..(o and o.label or "—").." · contour "..(o and o.contour and #o.contour or 0).." sommets")
+        print("WoWRoad · "..(o and o.label or "—").." · "..(o and o.point and #S.ObjectiveGeometry(o).points or 0).." positions sur la carte")
     elseif msg=="repartir" then
         print("WoWRoad · /wowroad repartir confirmer pour réinitialiser cette route sur ce personnage.")
     elseif msg=="repartir confirmer" then S.Restart();refresh()

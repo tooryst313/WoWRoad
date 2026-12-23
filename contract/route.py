@@ -45,6 +45,7 @@ def point(value, frames, *, spawn=False):
 
 
 def location(row, frames, kind):
+    need("contour" not in row, "Les zones dessinées ne sont pas prises en charge. Utilisez les positions de l’objectif.")
     alternatives, path = row.get("alternatives", []), row.get("path", [])
     need(isinstance(alternatives, list) and isinstance(path, list), "Liste de repères attendue.")
     if "point" in row:
@@ -60,16 +61,10 @@ def location(row, frames, kind):
         need((kind == "objective" or kind == "manual" and integer(row.get("questId"))) and isinstance(row["spawns"], list), "Spawns invalides.")
         for position in row["spawns"]:
             point(position, frames, spawn=True)
-    if "contour" in row:
-        contour = row["contour"]
-        need(isinstance(contour, list) and "point" in row and all(
-            isinstance(pair, list) and len(pair) == 2 and all(number(x) and 0 <= x <= 100 for x in pair)
-            for pair in contour
-        ), "Contour invalide.")
 
 
 def watch_fields(row, craft):
-    """Keep /1 fallback kinds usable even when the reader ignores these fields."""
+    """Validate the observation and acquisition fields of each action."""
     key, kind = row["id"], row["kind"]
     mode = row.get("watch")
     if "expireWhen" in row:
@@ -79,11 +74,30 @@ def watch_fields(row, craft):
     if "tracking" in row:
         need(craft and kind == "item" and row["tracking"] in ("collect", "acquire") and
              "recipe" not in row, f"{key} — suivi de stock invalide.")
+        if "tool" in row:
+            need(integer(row["tool"]), f"{key} — outil invalide.")
+    if "fallbackFor" in row:
+        need(craft and kind == "skill" and integer(row["fallbackFor"]) and "point" in row,
+             f"{key} — maître de repli invalide.")
+    if "forRecipe" in row:
+        need(craft and integer(row["forRecipe"]) and (mode == "budget" or row.get("tracking") == "acquire"),
+             f"{key} — achat de patron invalide.")
+    if "rewardQuestId" in row or "rewardAction" in row:
+        need(craft and integer(row.get("rewardQuestId")) and
+             ((kind == "book" and "rewardAction" not in row) or
+              (row.get("tracking") == "acquire" and identifier(row.get("rewardAction")) and "point" in row)),
+             f"{key} — référence de récompense invalide.")
     if "unitPrice" in row:
         need(mode == "budget", f"{key} — prix sans budget.")
     if "includeCredit" in row:
         need(mode == "bag" and type(row["includeCredit"]) is bool and integer(row.get("index")),
              f"{key} — prise en compte du crédit sans correspondance native.")
+    if "indices" in row:
+        indices = row["indices"]
+        need(mode == "bag" and "index" not in row and "includeCredit" not in row and
+             isinstance(indices, list) and all(integer(i) for i in indices) and
+             len(indices) > 1 and len(set(indices)) == len(indices) == row.get("quantity"),
+             f"{key} — il faut un crédit natif distinct par unité consommée.")
     if "watch" not in row:
         return
     valid = {"accept", "turnin", "credit", "recipe", "budget"} if craft else {"bag"}
@@ -171,13 +185,17 @@ def validate(route):
              "Service invalide.")
         point(service.get("point"), frames)
 
-    seen, prior, offered = set(), set(), set()
+    seen, prior, offered, craft_returns = set(), set(), set(), set()
     for group in groups:
         need(isinstance(group, dict), "Groupe attendu.")
         group_id = group.get("id")
         need(identifier(group_id) and group_id not in seen and group.get("type") in ("camp", "sector", "travel"),
              f"Groupe invalide ou répété : {group_id}.")
         need(text(group.get("name")) and isinstance(group.get("instruction"), str), f"{group_id} — texte du groupe invalide.")
+        if "instructionQuests" in group:
+            ids = group["instructionQuests"]
+            need(isinstance(ids, list) and len(ids) == len(group["instruction"].split("\n"))
+                 and all(integer(q) for q in ids), f"{group_id} — consignes sans quête correspondante.")
         if "point" in group:
             point(group["point"], frames)
         seen.add(group_id)
@@ -201,10 +219,25 @@ def validate(route):
             need("showInGroup" not in row, "Affichage de prise facultative sur une ligne principale.")
             action(row, NORMAL, seen, prior, frames)
             prior.add(row["id"])
+        rewards = {row["id"]: row["questId"] for row in objectives if row["kind"] == "turnin"}
+        choices = {}
         for row in craft:
             need(isinstance(row, dict) and "showInGroup" not in row,
                  f"{group_id} — ligne de métier invalide ou affichage réservé aux prises.")
-            action(row, CRAFT, seen, prior, frames)
+            # Only a conditional profession offer can follow a previous
+            # optional hand-in. No required action can rely on that result.
+            allowed = prior | craft_returns if row.get("watch") == "accept" else prior
+            action(row, CRAFT, seen, allowed, frames)
+            if row.get("watch") == "turnin":
+                craft_returns.add(row["id"])
+            if "rewardAction" in row:
+                turn = row["rewardAction"]
+                need(rewards.get(turn) == row["rewardQuestId"] and turn not in choices,
+                     f"{group_id} — récompense répétée ou sans rendu correspondant.")
+                choices[turn] = row["item"]
+            if row["kind"] == "book" and "rewardQuestId" in row:
+                need(any(choices.get(dep) == row["item"] and rewards.get(dep) == row["rewardQuestId"]
+                         for dep in row.get("requires", [])), f"{group_id} — lecture sans choix du livre au rendu.")
         for row in optional:
             action(row, {"accept"}, seen, prior | offered, frames)
             if "showInGroup" in row:

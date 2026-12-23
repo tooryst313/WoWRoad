@@ -1,4 +1,4 @@
--- Tout l'état est synthétique. Le banc client de J4 piège les commandes du jeu.
+-- Tout l'état est synthétique. Le client simulé piège les commandes du jeu.
 local S,cas=...
 local profile=S.route.profile
 UnitRace=function()return "Test",profile.race or "Tauren" end
@@ -69,7 +69,57 @@ local function matchAntur(id)
     local asked=J53jobs[#J53jobs].to
     assert(math.abs(asked.x-dest.x)<.001 and math.abs(asked.y-dest.y)<.001)
 end
-if cas=="visite" then
+if cas=="actions" then
+    history[402],history[403],history[404]=true,true,true
+    active[401]={line(0,10)}
+    local panel=login()
+    local st=S.state
+    local function expect(index,id,title,tip)
+        assert(st.cursor==index and S.aim==S.byId[id])
+        assert(panel.title.text==index.."/8  "..title,panel.title.text)
+        assert(panel.tip.text==tip,panel.tip.text)
+    end
+    expect(1,"caisses","caisses","Suite · caissesFin")
+    local count=#st.events
+    S.Paint();S.Paint()
+    assert(st.cursor==1 and not next(st.groups) and #st.events==count and not next(st.manual))
+    assert(not st.acquired.caisses and not st.groups.returns)
+    active[401][1]=line(10,10);sync()
+    expect(4,"caissesFin","caissesFin","Vérifie les caisses.")
+    assert(st.groups.hunt=="done" and st.groups.read=="done" and st.groups.pass=="done")
+    assert(not panel.buttons[1]:IsShown() and not panel.buttons[2]:IsShown())
+    assert(panel.buttons[3]:IsShown() and text(panel,3):find("› caissesFin",1,true))
+    assert(not st.groups.walk and not st.groups.covered and not next(st.manual))
+    active[401]=nil;history[401]=true;sync("QUEST_TURNED_IN",401)
+    expect(7,"premier","premier","Suite · observer")
+    assert(st.groups.returns=="done" and st.groups.walk=="done" and st.groups.covered=="done")
+    press(panel.buttons[2])
+    expect(7,"second","second","Suite · observer")
+    SlashCmdList.WOWROAD("vendeur")
+    assert(st.cursor==7 and st.detour and S.aim==st.detour)
+    assert(panel.title.text=="7/8  Détour · Test" and panel.tip.text=="Reprise · second")
+    SlashCmdList.WOWROAD("reprise")
+    expect(7,"second","second","Suite · observer")
+    press(panel.buttons[3])
+    expect(7,"bonus","Facultatif · bonus","Reprise · premier")
+    active[408]={};active[405]={};sync()
+    expect(7,"second","second","Suite · observer")
+    active[406]={};sync()
+    assert(st.cursor==8 and not S.aim and panel.title.text=="8/8  observer")
+    assert(panel.tip.text=="Vérifie le journal." and not next(st.manual))
+    press(panel.buttons[1],"RightButton")
+    assert(st.cursor==9 and panel.title.text=="Parcours terminé")
+elseif cas=="suite" then
+    login()
+    assert(not S.state.pending.extension and not S.state.pending.later)
+    history[900]=true
+    sync("QUEST_TURNED_IN",900)
+    assert(S.state.pending.extension and not S.state.pending.later)
+    hand()
+    assert(S.state.pending.later)
+    novice()
+    assert(S.state.cursor==3 and S.state.pending.extension and S.state.pending.later)
+elseif cas=="visite" then
     login()
     assert(S.state.cursor==2 and #S.opportunities==1 and S.opportunities[1].id=="near")
     assert(not S.aim or S.aim.id~="near")
@@ -77,19 +127,6 @@ if cas=="visite" then
     assert(#S.opportunities==0 and S.state.cursor==2)
     lvl=4;pos.y=pos.y+400;sync()
     assert(#S.opportunities==0 and S.state.cursor==2)
-elseif cas=="lectureV1" then
-    local panel=login()
-    hand();novice()
-    active[99108]={line(3,3)};active[99411]={line(0,1)}
-    sync();assert(S.state.cursor==4 and not S.state.manual.meat)
-    stock[287505]=1;sync("BAG_UPDATE_DELAYED")
-    assert(S.state.cursor==4)
-    press(panel.buttons[1],"RightButton")
-    assert(S.state.cursor==5 and S.state.manual.meat)
-    active[99411]={line(1,1)};sync()
-    assert(S.state.cursor==6)
-    history[99411]=true;sync()
-    assert(S.state.cursor==7 and not S.aim)
 elseif cas=="acquisitions" or cas=="annexes" or cas=="manuel" then
     -- Same object, separate proofs. No active quest for the side delivery.
     stock[12]=cas=="annexes" and 2 or 1
@@ -181,17 +218,6 @@ elseif cas=="candidate" then
         assert(n<10000 and S.Evaluate(step,S.obs),"action non validée "..step.id)
     end
     assert(S.state.cursor==#S.route.groups+1 and not S.aim and not S.state.detour)
-elseif cas=="ancienne" then
-    assert(S.route.revision==3 and S.route.groups[12].id=="g012")
-    local previous={cursor=12,selected="p1656",groups={g011="done"},manual={m1=true},
-        history={[747]=true},events={},pending={g010c1=true},craft=true,
-        detour={id="g010c1",label="Détour test",craft=true,point=S.byId.g010c1.point}}
-    WoWRoadCharacter.routes={[S.route.id.."/3"]=previous}
-    local panel=login()
-    assert(S.state==previous and previous.detour and not pin(1656))
-    press(panel.buttons[1])
-    assert(not previous.detour and previous.cursor==12 and previous.history[747] and previous.manual.m1)
-    matchAntur("p1656")
 elseif cas=="continuité" then
     local panel,craft=login()
     press(panel.buttons[2])

@@ -62,7 +62,7 @@ end
 function S.Restart()
     if S.dead then return end
     local st=S.state
-    st.cursor,st.selected,st.detour=1,nil,nil
+    st.cursor,st.selected,st.detour,st.pinned=1,nil,nil,nil
     st.groups,st.manual,st.pending,st.products={},{},{},{}
     st.collected,st.acquired,st.expired,S.baselines={},{},{},{}
     S.ResetWaypoints()
@@ -238,18 +238,15 @@ function S.Evaluate(o, obs)
     elseif o.kind=="item" or o.kind=="product" then
         count,need=obs.items[o.item],o.quantity
         if o.recipe and S.state.products[o.id] then return true,nil,nil,"produit déjà observé" end
-        if o.recipe and not done and (count or 0)<need then
-            local parts={}
+        if o.recipe and (count or 0)<need then
+            local parts,enough={},true
             for _,m in ipairs(o.materials) do
                 local n=obs.items[m.item]
+                if (n or 0)<m.quantity then enough=false end
                 parts[#parts+1]="#"..m.item.." "..(n or "?").."/"..m.quantity
             end
             local known=obs.recipes[o.recipe]
             local status=known==true and "recette connue" or (known==false and "recette à apprendre" or "recette à vérifier")
-            local enough=true
-            for _,m in ipairs(o.materials) do
-                if (obs.items[m.item] or 0)<m.quantity then enough=false end
-            end
             if o.minSkill and (obs.skills[o.skill] or 0)<o.minSkill then status="compétence à acquérir"
             elseif enough and known then status="fabrication manuelle possible" end
             note=status.." · "..table.concat(parts,", ")
@@ -370,6 +367,29 @@ local function observePickups(obs,current)
     end
 end
 
+-- Un passage déjà dépassé est attesté par les quêtes du secteur desservi.
+local function coveredTravel(index,obs)
+    if route.groups[index].type~="travel" then return false end
+    local nextGroup=route.groups[index+1]
+    if not nextGroup or #nextGroup.objectives==0 then return false end
+    for _,o in ipairs(nextGroup.objectives) do
+        if not o.questId or not S.Evaluate(o,obs) then return false end
+    end
+    return true
+end
+
+-- Aperçu en lecture seule. Une dépendance encore en attente peut être
+-- levée par le groupe courant. Seules les actions déjà validées disparaissent.
+function S.NextRequired()
+    for index=S.state.cursor+1,#route.groups do
+        if not coveredTravel(index,S.obs) then
+            for _,o in ipairs(route.groups[index].objectives) do
+                if not S.Evaluate(o,S.obs) then return o end
+            end
+        end
+    end
+end
+
 function S.Refresh(obs)
     local st=S.state
     -- Garder le dernier relevé lisible pendant le retour au corps.
@@ -401,20 +421,11 @@ function S.Refresh(obs)
             S.rows[o.id]={done=done,count=count,need=need,note=note,locked=locked}
             if not done or (locked and pickup(o)) then complete=false end
         end
-        -- Un passage déjà dépassé est attesté par les quêtes du secteur desservi.
-        if g.type=="travel" and route.groups[st.cursor+1] then
-            local nextGroup=route.groups[st.cursor+1]
-            local covered=#nextGroup.objectives>0
-            for _,o in ipairs(nextGroup.objectives) do
-                if not o.questId or not S.Evaluate(o,obs) then covered=false end
-            end
-            if covered then complete=true end
-        end
-        if not complete then break end
+        if not complete and not coveredTravel(st.cursor,obs) then break end
         if st.detour then S.Detour(nil) end
         st.groups[g.id]="done"
         st.cursor=st.cursor+1
-        st.selected=nil
+        st.selected,st.pinned=nil,nil
         S.Record("groupe",g.id)
     end
     local current=route.groups[st.cursor]
@@ -441,6 +452,27 @@ function S.Refresh(obs)
         if row then return not row.done and not row.locked end
         return S.Pending(o)
     end
+    -- Liste des lignes à observer. L'index par objectif ne retient que
+    -- celles que le guidage peut choisir librement. Les étapes manuelles
+    -- et les déclencheurs gardent leur place et leur propre guidage.
+    local targets={}
+    if current and current.type=="sector" then
+        for _,o in ipairs(current.objectives) do
+            local q=obs.quests[o.questId]
+            if S.IsSectorObjective(o) and o.point and not o.path
+                and q and q.active and not q.ready and usable(o) then
+                targets[#targets+1]=o
+                local source=type(o.originId)=="string" and o.originId:match("^([^:]+):")
+                if o.kind=="objective" and not o.watch
+                    and (not source or source=="Npc" or source=="Item" or source=="Object") then
+                    targets[o]=true
+                    if targets.first then targets.multiple=true else targets.first=o end
+                end
+            end
+        end
+    end
+    S.sectorTargets=targets
+    if st.pinned and not targets[byId[st.pinned]] then st.pinned=nil end
     local aim=st.selected and byId[st.selected]
     if not usable(aim) then
         aim=nil
@@ -448,6 +480,10 @@ function S.Refresh(obs)
             if usable(o) then aim=o;break end
         end
         st.selected=aim and aim.id
+    end
+    if aim and aim.kind=="objective" and not aim.path and not targets[aim] and targets.first
+        and not (obs.quests[aim.questId] and obs.quests[aim.questId].active) then
+        aim=targets.first;st.selected=aim.id
     end
     S.aim=st.detour or aim
     return current
@@ -458,7 +494,7 @@ function S.Skip()
     local st=S.state
     local g=route.groups[st.cursor]
     if g and not st.detour then
-        st.groups[g.id]="skipped"; st.cursor=st.cursor+1; st.selected=nil
+        st.groups[g.id]="skipped"; st.cursor=st.cursor+1; st.selected,st.pinned=nil,nil
         S.Record("ignoré",g.id)
     end
 end

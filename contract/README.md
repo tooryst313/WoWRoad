@@ -4,13 +4,42 @@
 
 Un groupe `camp`, `sector` ou `travel` contient des objectifs bloquants, des lignes métiers distinctes et des prises facultatives. Un camp de passage peut contenir uniquement des prises facultatives au point du camp. Le curseur le franchit sans arrêt et ses prises restent visibles à proximité pendant le trajet qui suit. Une dépendance principale désigne une action bloquante antérieure. Une prise facultative peut aussi dépendre d’une autre prise facultative antérieure. Les prises facultatives visibles et les lignes métiers ne font pas avancer le curseur principal. Un objectif natif décrit l’ID de quête et l’indice de ligne du journal à partir de 1. Une confirmation manuelle permet de conserver un repère quand cette correspondance est incertaine. Quand ce repère porte un ID de quête, le lecteur le valide aussi dès que le jeu indique que cette quête est prête à rendre ou déjà rendue.
 
-Les points sont datés par leur provenance et exprimés en pourcentages de carte. Ils distinguent cadre Era/Forever, repère principal, alternatives, contour et spawns source. Les confirmations manuelles de quête peuvent conserver les spawns sans acquérir de faux indice natif. Les spawns peuvent rester sur une carte sans projection. Les trajets orientés se terminent au point demandé. Les services décrivent une suggestion de destination. Les stocks, compétences et recettes sont observés en jeu.
+Chaque position indique sa provenance et ses coordonnées en pourcentages de carte. Le cadre `era` ou `forever` détermine la projection. Le repère principal `point` fixe la destination de départ. Le lecteur utilise les positions sources `spawns` et les `alternatives` compatibles pour le guidage local. Une position sans projection reste documentée. Une confirmation manuelle de quête peut conserver les apparitions sans recevoir d’indice natif.
+
+Le validateur refuse les surfaces d’objectif dessinées. Le jeu gère ses propres zones natives. Les sentiers orientés `path` restent réservés aux arrivées et se terminent au repère demandé. Les services décrivent une suggestion de destination. Les stocks, compétences et recettes sont observés en jeu.
 
 `WoWRoadCharacterReport` représente l’autre sens de l’échange, au format `wowroad.character-report/2`. Ses sections portent leurs dates et les états `ok`, `partial` ou `unavailable`. Les valeurs absentes restent inconnues. Le rapport ne dépend d’aucun groupe ou profil de route.
 
+## Invariants de guidage
+
+WoWRoad 1.3.1 suit les groupes de WoWPex 1.6.0 dans l’ordre prévu. Les choix locaux ne modifient ni la route ni ses dépendances. Les actions de jeu restent manuelles.
+
+### Dans le secteur courant
+
+- `Groupes.lua` confronte les lignes du groupe au journal. Le choix automatique porte sur les objectifs natifs actifs, déverrouillés et inachevés qui disposent d’un point et dont la quête reste à faire. Les sources admissibles sont `Npc`, `Item`, `Object` et les objectifs sans type de source explicite. Les déclencheurs, les étapes manuelles, les offres facultatives et les détours gardent leur propre guidage.
+- `Waypoints.lua` projette le point principal, les apparitions et les alternatives de sa carte. Une position physique en double ne compte qu’une fois par ligne. Le continent, la carte, la phase explicite, l’altitude et les restrictions en intérieur conditionnent le choix local. Une phase inconnue ne confirme aucune phase exigée. Les positions documentent des possibilités, sans garantir la présence effective d’une cible.
+- Le lecteur compare ensemble les points admissibles des lignes en concurrence. Il privilégie le point le plus proche hors du rayon immédiat sans visite récente, puis la visite la plus ancienne hors du rayon, puis un point dans le rayon. À priorité égale, il conserve la cible si le gain ne dépasse pas le plus petit de deux seuils, 4 yards ou 10 % de la distance courante.
+- Un clic gauche sur une ligne admissible parmi plusieurs limite le choix à cette ligne. Un autre clic sur la même ligne libère le choix. Le changement de groupe, la fin de la ligne ou la perte de son admissibilité lèvent la fixation.
+
+### Visites et progression
+
+L’entrée dans un rayon de 12 yards marque la visite, avec un écart vertical strictement inférieur à 8 yards si l’altitude est précisée. La mémoire reste propre à chaque ligne du groupe courant pendant cinq minutes. Elle continue à observer les autres lignes actives pendant une fixation ou un combat. Elle disparaît au changement de groupe ou au rechargement de l’interface.
+
+Un refus du moteur écarte la même position physique pendant 20 secondes pour toutes les lignes du groupe, à altitude et phase identiques. Les autres points restent disponibles. La visite, le refus et le changement de cible n’accordent aucun crédit de quête. Les preuves viennent des observations du journal, des sacs et des confirmations prévues par le contrat. Une arrivée de trajet conserve son contrôle de proximité.
+
+### Continuité du tracé
+
+`Navigation.lua`, `Interface.lua` et `WorldQuests.lua` associent la destination à sa ligne. Le panneau, la flèche, la minicarte et la carte du monde suivent ce même choix. Un seul point est envoyé au moteur. Sans tracé confirmé, une direction estimée reste possible vers un repère connu. Le lecteur ne dessine aucun segment artificiel entre apparitions.
+
+Le guidage conserve le chemin utilisable pendant un recalcul et, en combat, le point déjà relié tant qu’il reste admissible. Une demande manuelle peut attendre la reprise. Un changement réel de cible invalide les réponses en retard. Le rafraîchissement visuel de la flèche et des cartes ne valide aucune action et ne déclenche aucune recherche.
+
+Les protections ciblées de [secteur.lua](../tests/secteur.lua) couvrent le changement de ligne, la stabilité, les dépendances, les visites pendant la fixation et le combat, ainsi que le refus partagé. [client.lua](../tests/client.lua) couvre notamment le cas d’un objectif unique et la reprise après une interruption.
+
 ## Suivi des actions de route
 
-Les champs supplémentaires conservent les formes d’action de la V1. Pour une nouvelle étape principale observée, la V1 garde son geste de confirmation sur la ligne `manual`. L’offre distante, le rendu conditionnel et les preuves de métier restent facultatifs. Ils n’apparaissent jamais dans les dépendances principales.
+Quand `instructionQuests` est présent, chaque ligne de consigne est associée à un identifiant de quête. Le titre suit l’action guidée et les consignes déjà satisfaites disparaissent. L’aperçu « Suite » reste sans effet sur la progression.
+
+La ligne `manual` permet de confirmer une étape principale. L’offre distante, le rendu conditionnel et les preuves de métier restent facultatifs. Ils n’apparaissent jamais dans les dépendances principales.
 
 | Ligne | Données et comportement |
 |---|---|
@@ -22,8 +51,10 @@ Les champs supplémentaires conservent les formes d’action de la V1. Pour une 
 | Craft, `item` | Sans `tracking`, chaque ligne lit le stock actuel. Avec `tracking = collect`, les gains observés sont répartis entre les collectes admissibles. Avec `tracking = acquire`, le premier stock suffisant reste mémorisé. |
 | Craft, `manual`, `watch = budget` | `item`, `quantity` et `unitPrice` en cuivres pour le calcul du solde manquant, sans point. La monnaie valide le budget. La possession du stock complet clôt le rappel. |
 | Craft, `manual`, `watch = recipe` | `recipe` désigne la recette à connaître. `skill` et `minSkill` peuvent préciser le seuil. |
-| Craft, `manual`, `watch = accept`, `credit` ou `turnin` | `questId` requis. Une offre peut préciser `minLevel`, `skill` avec `minSkill`, une recette déjà connue qui exclut l’offre et les dépendances principales. Le crédit suit le seuil de compétence, une ligne native ou l’état de quête. Le rendu attend la prise effective et le journal. |
+| Craft, `manual`, `watch = accept`, `credit` ou `turnin` | `questId` requis. Une offre peut préciser `minLevel`, `skill` avec `minSkill`, une recette déjà connue qui exclut l’offre et les dépendances principales. Une offre `accept` peut aussi dépendre d’un rendu Craft antérieur. Le crédit suit le seuil de compétence, une ligne native ou l’état de quête. Le rendu attend la prise effective et le journal. |
 | Craft, `product` | La première possession de la quantité demandée est mémorisée. Les matériaux et la recette donnent des indications de faisabilité. |
+
+Le contrat vérifie aussi le maître de repli (`fallbackFor`), la recette associée à un achat de patron (`forRecipe`) et l’outil d’une collecte (`tool`). Pour un livre obtenu en récompense, `rewardAction` et `rewardQuestId` lient l’acquisition au rendu du même groupe. Un seul choix est permis par rendu. La lecture du livre doit référencer le même objet et le même rendu.
 
 ### Acquisitions directes
 
@@ -33,7 +64,7 @@ Si le journal ne permet pas de trancher, un clic droit sur une ligne principale 
 
 ### Stocks et collecte cumulative
 
-Le stock `watch = bag` s’appuie sur un seul `index` natif éventuel. Le lecteur ne cumule pas les crédits de plusieurs lignes pour un même stock. La collecte cumulative des métiers observe les variations nettes des sacs, toutes origines confondues. Elle peut manquer un gain immédiatement consommé. Ni l’achat ni la fabrication ne sont attestés par la seule présence de l’objet.
+Le stock `watch = bag` s’appuie sur un seul `index` natif éventuel. Le champ `indices` peut documenter plusieurs consommations, avec un indice distinct par unité. Il exclut `index` et `includeCredit`. Le lecteur ne cumule pas les crédits de plusieurs lignes pour un même stock. La collecte cumulative des métiers observe les variations nettes des sacs, toutes origines confondues. Elle peut manquer un gain immédiatement consommé. Ni l’achat ni la fabrication ne sont attestés par la seule présence de l’objet.
 
 Pour un même objet, chaque hausse nette est attribuée une seule fois, dans l’ordre des groupes puis des lignes `collect` déjà actives, admissibles et incomplètes. Chacune reçoit au plus son manque. Un surplus ne se reporte pas sur une collecte future. À l’activation, à la reconnexion ou après une mesure indisponible, le premier relevé valide fixe la référence sans gain rétroactif. Une baisse du stock laisse les cumuls acquis.
 

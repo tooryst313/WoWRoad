@@ -96,8 +96,8 @@ end
 
 function S.Sample()
     local log=C_QuestLog or {}
-    local obs={at=time(),level=read(UnitLevel,"player"),xp=read(UnitXP,"player"),maxXP=read(UnitXPMax,"player"),
-        position=S.Position(),copper=read(GetMoney),quests={},items={},skills={},recipes={},availability={}}
+    local obs={at=time(),level=read(UnitLevel,"player"),
+        position=S.Position(),copper=read(GetMoney),quests={},items={},skills={},recipes={}}
     local active,activeCount=S.Journal()
     active=active or {}
     obs.active=active
@@ -105,12 +105,6 @@ function S.Sample()
     if type(cap)=="number" and cap>0 and type(activeCount)=="number" then
         obs.journalFree=math.max(0,cap-activeCount)
     end
-    local function status(fn,v)
-        if not fn then return "indisponible" elseif v==nil then return "inconnu" end
-        return "observé"
-    end
-    obs.availability.journal=status(log.GetNumQuestLogEntries,activeCount)
-    obs.availability.position=obs.position and "observé" or "inconnu"
     local function quest(id)
         local q=S.Quest(id,active[id] and true or nil)
         if q.turned then S.state.history[id]=true end
@@ -120,7 +114,6 @@ function S.Sample()
     for id in pairs(active) do if not quests[id] then quest(id) end end
     local getItem=C_Item and C_Item.GetItemCount or GetItemCount
     for id in pairs(items) do obs.items[id]=read(getItem,id,false) end
-    obs.availability.inventory=status(getItem,next(obs.items))
     for id in pairs(skills) do
         local info=read(C_SkillInfo and C_SkillInfo.GetSkillLineInfoByID,id)
         if info then obs.skills[id]=safe(info.rank) end
@@ -147,10 +140,6 @@ function S.Sample()
         if n==nil then free=nil;break end
         if not family or family==0 then free=free+n end
     end
-    obs.availability.skills=status((C_SkillInfo and C_SkillInfo.GetSkillLineInfoByID) or GetProfessions,next(obs.skills))
-    obs.availability.recipes=status((C_TradeSkillUI and C_TradeSkillUI.GetRecipeInfo) or (C_SpellBook and C_SpellBook.IsSpellKnown) or IsSpellKnown,next(obs.recipes))
-    obs.availability.questObjectives=status(log.GetQuestObjectives,log.GetQuestObjectives)
-    obs.availability.completedHistory=S.state.historyStatus or "inconnu"
     obs.free=free
     local slots=0
     for bag=0,(NUM_BAG_SLOTS or 4) do
@@ -165,7 +154,6 @@ end
 function S.ObserveHistory()
     local ids=read(C_QuestLog and C_QuestLog.GetAllCompletedQuestIDs)
     if ids then for _,id in ipairs(ids) do if safe(id) then S.state.history[id]=true end end end
-    S.state.historyStatus=ids and "observé" or "inconnu"
 end
 
 -- PLAYER_ALIVE peut aussi signaler le départ du fantôme. Ne reprendre

@@ -18,7 +18,7 @@ PASSIVE = (
     "addon/Polestar/QoL/Rewards.lua",
 )
 GEAR_NOTICE = "addon/Polestar/Gear/LICENSE-DATA.txt"
-ART = ("Nav/arrow.tga", "Nav/arrow-facet.tga", "Nav/pin.tga", "Nav/ring.tga",
+ART = ("Nav/arrow.tga", "Nav/pin.tga", "Nav/ring.tga",
        "UI/qol-upgrade.tga", "UI/disc-16.tga")
 LOCAL = ("addon/WoWRoad", "contract", "LICENSE", "LICENSE-EXCEPTION.md", "NOTICE.md", "VERSION")
 sys.path.insert(0, str(ROOT / "contract"))

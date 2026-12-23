@@ -66,7 +66,8 @@ local function entries(map,b,aimPoint)
     local function add(o)
         local row=S.rows[o.id]
         if o.questId and row and not row.done and not row.locked then
-            local p=o==S.aim and aimPoint or S.Destination(o)
+            local p
+            if o==S.aim then p=aimPoint else p=S.Destination(o) end
             local w=p and p.uiMapId==map and S.World(p)
             if w and w.c==b.c then
                 local x,y=(w.y-b.left)/(b.right-b.left),(w.x-b.top)/(b.bottom-b.top)

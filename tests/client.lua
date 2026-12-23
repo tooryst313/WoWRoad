@@ -1,5 +1,5 @@
 -- Simulation des événements et lectures via le manifeste installable.
-local ns,pre=...
+local ns=...
 local traps={"AcceptQuest","CompleteQuest","GetQuestReward","SelectGossipOption","SelectAvailableQuest","SelectActiveQuest","BuyMerchantItem","SellCursorItem","RepairAllItems","PickupContainerItem","DeleteCursorItem","UseContainerItem","UseItemByName","EquipItemByName","CastSpellByID","LearnTrainerService","BuyTrainerService","InteractUnit","TargetUnit","TakeTaxiNode","UseAction","RunMacroText","SendAddonMessage","SendChatMessage","MoveForwardStart","SetBinding","EquipCursorItem","ConfirmBindOnUse"}
 calls=0
 local function trap() calls=calls+1;error("appel d’action") end
@@ -185,7 +185,7 @@ function testRestoredWindow()
     assert(window.moving)
     handle.scripts.OnDragStop()
 end
--- Le repère et les contours ne prouvent pas que le trait de guidage est visible.
+-- Vérifier le tracé indépendamment du repère de destination.
 local function checkTrace(expected,why)
     local function first(parent)
         for _,line in ipairs(rawget(parent,"lines") or {}) do
@@ -206,8 +206,6 @@ function testMinimap()
     local objective={id="mini-788",questId=788,kind="objective",index=1,point=center,label="Objectif de recette"}
     objective.spawns={point(44,51,"phase-incompatible"),point(70,50)}
     for x=35,55 do objective.spawns[#objective.spawns+1]=point(x,53) end
-    -- Le bord horizontal passe par le centre, avec ses deux sommets hors du rayon.
-    objective.contour={{25,50},{65,50},{65,75},{25,75}}
     local other={id="mini-788-2",questId=788,kind="objective",index=2,point=point(45,45),label="Second objectif"}
     ns.route.groups[1].objectives={objective,other}
     pos=ns.World(center)
@@ -240,11 +238,7 @@ function testMinimap()
     assert(not pinAt(center,pins) and ns.ObjectiveGeometry(objective).points[1].visitedAt,"visite mémorisée sans repère")
     local selected=assert(pinAt(point(45,53),pins))
     assert(selected.texture:find("pin%.tga$") and selected.drawLayer[2]==2 and selected.vertexColor[1]==1,"repère sélectionné")
-    local outlines=shown(Minimap.lines)
-    assert(#outlines==1 and outlines[1].color[1]==.38,"un seul côté du contour traverse le rayon")
-    local a,b=outlines[1].startPoint,outlines[1].endPoint
-    assert(close(math.min(a[3],b[3]),0) and close(math.max(a[3],b[3]),200)
-        and close(a[4],-100) and close(b[4],-100),"côté découpé aux bords de la minimap")
+    assert(#shown(rawget(Minimap,'lines') or {})==0,"aucun tracé sans itinéraire")
     assert(ns.arrow:IsShown())
 
     C_Minimap.GetViewRadius=function()return 15 end
@@ -262,7 +256,7 @@ function testMinimap()
     active[788]=nil
     send("QUEST_TURNED_IN",788);tick()
     assert(ns.state.cursor==2,"objectif terminé")
-    assert(#shown(Minimap.textures)==0 and #shown(Minimap.lines)==0,"retrait des repères terminés avec le panneau masqué")
+    assert(#shown(Minimap.textures)==0 and #shown(rawget(Minimap,'lines') or {})==0,"retrait des repères terminés avec le panneau masqué")
     assert(not ns.arrow:IsShown() and calls==0)
 end
 
@@ -311,7 +305,7 @@ function testWorldQuests()
     print('CARTE DU MONDE OK')
 end
 
--- Scénarios de géographie et de navigation repris de SillageRoute 0.2.6.
+-- Guidage local et navigation.
 function testGeography()
     send('PLAYER_LOGIN')
     local function p(x,y,extra)
@@ -322,10 +316,10 @@ function testGeography()
     local function offset(pt,dx,dy)
         local w=ns.World(pt);w.x=w.x+(dx or 0);w.y=w.y+(dy or 0);return w
     end
-    local function visible(list,areaOnly)
+    local function visible(list)
         local n=0
         for _,w in ipairs(list or {}) do
-            if w.shown and (not areaOnly or w.color[1]~=1) then n=n+1 end
+            if w.shown then n=n+1 end
         end
         return n
     end
@@ -367,13 +361,11 @@ function testGeography()
     ns.ResetWaypoints(safety.id);assert(ns.Waypoint(safety,noHeight,544)==a,'altitude inconnue exclue')
     local height=offset(high,20);height.z=30
     ns.ResetWaypoints(safety.id);assert(ns.Waypoint(safety,height,546)==high)
-    local legacy={id='legacy',kind='objective',point=a,alternatives={b}}
-    assert(ns.Waypoint(legacy,offset(b,20),550)==b,'compatibilité ancienne route')
+    local manual={id='source',kind='manual',questId=788,point=a,spawns={a,b}}
+    assert(ns.Waypoint(manual,offset(b,20),550)==b,'guidage local sur une interaction manuelle')
     local path={id='path',kind='arrive',point=a,path={b,a}}
     assert(ns.Waypoint(path,offset(b,20),551)==a)
-    -- Un contour traverse la minimap, même quand tous ses sommets sont hors champ.
-    local x={id='test-visible',kind='objective',point=a,alternatives={},spawns={},
-        contour={{44,69},{46,69},{46,70},{44,70}}}
+    local x={id='test-visible',kind='objective',point=a,spawns={}}
     for i=1,20 do x.spawns[i]=p(44.9+i*.01,69.1) end
     x.spawns[21]=a;x.spawns[22]=x.spawns[1]
     local other={id='test-shared',kind='objective',point=x.spawns[1],spawns={x.spawns[2]}}
@@ -386,12 +378,12 @@ function testGeography()
     assert(visible(Minimap.textures)==1 and Minimap.textures[1].vertexColor[1]==1,'une cible malgré les points partagés')
     C_Minimap.GetViewRadius=function()return 30 end
     ns.NavTick(602)
-    assert(visible(Minimap.lines,true)>=1,'segment du contour hors sommets')
+    assert(visible(rawget(Minimap,'lines'))==0,'aucun tracé entre les apparitions')
     assert(#Minimap.textures==1,'réutilisation de la texture')
     C_CVar={GetCVarBool=function()return true end};GetPlayerFacing=function()return math.pi/2 end
-    ns.NavTick(603);assert(visible(Minimap.lines,true)>=1,'rotation')
+    ns.NavTick(603);assert(visible(rawget(Minimap,'lines'))==0,'rotation')
     ns.rows[x.id].done=true;ns.rows[other.id].locked=true;ns.aim=nil;ns.NavTick(604)
-    assert(visible(Minimap.textures)==0 and visible(Minimap.lines,true)==0,'retrait des objectifs terminés/verrouillés')
+    assert(visible(Minimap.textures)==0 and visible(rawget(Minimap,'lines'))==0,'retrait des objectifs terminés/verrouillés')
     -- Refus du routeur : pas de relance immédiate du point principal.
     local one={id='test-unreachable',kind='objective',point=a,spawns={a}}
     g.objectives={one};ns.rows={[one.id]={done=false}};ns.aim=one
@@ -413,15 +405,11 @@ function testGeography()
     assert(#ns.ObjectiveGeometry(dense).points==801 and visible(Minimap.textures)==1,'801 candidats, un seul repère')
     local world=ns.World;local projections=0
     ns.World=function(...)projections=projections+1;return world(...)end
-    local start=os.clock()
     for i=1,100 do ns.NavTick(630+i/4) end
-    local ms=(os.clock()-start)*10
     ns.World=world
     assert(projections<=100,'aucune reprojection de tous les spawns')
     assert(#Minimap.textures==1 and #ns.ObjectiveGeometry(dense).points==801,'texture et candidats conservés')
     assert(calls==0)
-    print('GEOGRAPHIE OK ; 801 candidats, 1 repère ; ms/tick stub dense',ms,'projections',projections,'actions',calls)
-    return ms
 end
 
 function testFlexibleNavigation()
