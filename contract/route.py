@@ -69,8 +69,18 @@ def watch_fields(row, craft):
     mode = row.get("watch")
     if "expireWhen" in row:
         condition = row["expireWhen"]
-        need(craft and isinstance(condition, dict) and set(condition) in ({"recipe"}, {"skill", "minSkill"}) and
-             all(integer(value) for value in condition.values()), f"{key} — condition expireWhen invalide.")
+        error = f"{key} — condition expireWhen invalide."
+        need(craft and isinstance(condition, dict), error)
+        if "afterGroup" in condition:
+            need(kind == "manual" and not {"watch", "tracking", "questId"} & row.keys() and
+                 identifier(condition["afterGroup"]) and
+                 condition.keys() <= {"afterGroup", "onArrival", "departureYards"} and
+                 ("onArrival" not in condition or condition["onArrival"] is True), error)
+            if "departureYards" in condition:
+                need(condition.get("onArrival") and "point" in row and integer(condition["departureYards"]), error)
+        else:
+            need(set(condition) in ({"recipe"}, {"skill", "minSkill"}) and
+                 all(integer(value) for value in condition.values()), error)
     if "tracking" in row:
         need(craft and kind == "item" and row["tracking"] in ("collect", "acquire") and
              "recipe" not in row, f"{key} — suivi de stock invalide.")
@@ -186,7 +196,8 @@ def validate(route):
         point(service.get("point"), frames)
 
     seen, prior, offered, craft_returns = set(), set(), set(), set()
-    for group in groups:
+    group_index, bounds = {}, []
+    for index, group in enumerate(groups):
         need(isinstance(group, dict), "Groupe attendu.")
         group_id = group.get("id")
         need(identifier(group_id) and group_id not in seen and group.get("type") in ("camp", "sector", "travel"),
@@ -199,6 +210,7 @@ def validate(route):
         if "point" in group:
             point(group["point"], frames)
         seen.add(group_id)
+        group_index[group_id] = index
         objectives, craft, optional = (group.get("objectives"), group.get("craft"), group.get("optionalAccepts", []))
         turnins = group.get("optionalTurnins", [])
         need(all(isinstance(rows, list) for rows in (objectives, craft, optional, turnins)),
@@ -228,6 +240,9 @@ def validate(route):
             # optional hand-in. No required action can rely on that result.
             allowed = prior | craft_returns if row.get("watch") == "accept" else prior
             action(row, CRAFT, seen, allowed, frames)
+            end = row.get("expireWhen", {}).get("afterGroup")
+            if end:
+                bounds.append((row["id"], index, end))
             if row.get("watch") == "turnin":
                 craft_returns.add(row["id"])
             if "rewardAction" in row:
@@ -248,6 +263,9 @@ def validate(route):
             action(row, {"turnin"}, seen, prior | offered, frames)
             need("point" in row and "showInGroup" not in row,
                  f"{group_id} — rendu facultatif sans repère ou affichage incorrect.")
+    for key, start, end in bounds:
+        need(group_index.get(end, -1) >= start,
+             f"{key} — expireWhen.afterGroup désigne un groupe absent ou antérieur ({end}).")
     need(prior, "Aucune étape principale.")
 
 

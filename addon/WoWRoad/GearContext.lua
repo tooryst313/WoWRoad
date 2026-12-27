@@ -14,7 +14,7 @@ local function rank(info)
     if value>0 or cap>0 then return value end
 end
 S.Compat={
-    Readable=function(value) if not issecretvalue or not issecretvalue(value) then return value end end,
+    Readable=S.readable,
     IsSpellKnown=known,
     IsPlayerSpell=function(spell) return S.read(IsPlayerSpell,spell) end,
     GetSkillRank=function(id)

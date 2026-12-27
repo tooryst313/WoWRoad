@@ -128,8 +128,9 @@ local function header(g)
         elseif row and not row.done and not row.locked and (not main or st.selected==o.id) then main=o end
     end
     local aim=S.Guidance()
-    if st.detour or aim and S.rows[aim.id] and S.rows[aim.id].optional then
-        local tag=st.detour and "Détour · " or "Facultatif · "
+    local optional=aim and S.rows[aim.id] and S.rows[aim.id].optional
+    if st.detour or optional then
+        local tag=optional and "Facultatif · " or "Détour · "
         return tag..heading(aim),g and ("Reprise · "..heading(main)) or "Parcours terminé"
     end
     if not g then return "Parcours terminé","Niveau et quêtes consignés dans le rapport local." end
@@ -180,7 +181,7 @@ local function rows(f,list)
         end
         local confirm=not craft and not locked and S.CanConfirm(o,done,state.optional)
         local tag=state.optional and "Facultatif · " or ""
-        if craft then
+        if craft and not state.optional then
             tag=f==routeBox and "Craft · " or (craft==S.state.cursor and "En cours · " or "G"..craft.." · ")
         end
         local text=prefix..tag..objectiveLabel
@@ -189,13 +190,17 @@ local function rows(f,list)
         if confirm and (o.kind=="accept" or o.kind=="turnin" or o.acquisition or o.watch=="bag") then
             text=text.." · Clic droit pour confirmer cette ligne"
         end
-        local color=done and {.53,.82,.59} or locked and {.65,.65,.65} or craft and {.47,.88,1} or {1,.94,.79}
+        local color=done and {.53,.82,.59} or locked and {.65,.65,.65} or craft and not state.optional and {.47,.88,1} or {1,.94,.79}
         if not craft and done and returned(o) then text=nil end
         y=row(f,i,y,text,color,function(_,mouse)
             if locked or done then return end
             if mouse=="RightButton" and (confirm or (craft and o.kind=="manual" and not o.watch)) then
                 S.state.manual[o.id]=true;S.Record("confirmation",o.id)
+            elseif mouse=="RightButton" and state.optional then
+                -- Écarter une offre de quête ne vaut ni prise ni rendu.
+                S.state.expired[o.id]=true;S.Record("ignoré",o.id)
             elseif mouse=="LeftButton" then
+                if state.optional and not o.point then return end
                 if craft then
                     if o.point then S.Detour({id=o.id,label=o.label,point=o.point,craft=true}) end
                 else
@@ -357,8 +362,9 @@ tracker:SetScript("OnEvent",function(_,event,a,b)
     elseif ready then
         if event=="QUEST_TURNED_IN" and type(a)=="number" then S.state.history[a]=true;S.Record(event,a)
         elseif event=="QUEST_ACCEPTED" then S.Record(event,b or a)
-        elseif event=="PLAYER_LOGOUT" then stopMoving();leaving=true;S.ResetNavigation();return
-        elseif event=="PLAYER_LEAVING_WORLD" then leaving=true;S.ResetNavigation();return
+        elseif event=="PLAYER_LOGOUT" or event=="PLAYER_LEAVING_WORLD" then
+            if event=="PLAYER_LOGOUT" then stopMoving() end
+            leaving=true;S.ResetNavigation();return
         elseif event=="PLAYER_ENTERING_WORLD" then leaving=false;S.baselines={}
         elseif event=="DISPLAY_SIZE_CHANGED" or event=="UI_SCALE_CHANGED" then stopMoving();placeWindow();return end
         if event=="PLAYER_DEAD" or event=="PLAYER_ALIVE" or event=="PLAYER_UNGHOST" or event=="PLAYER_ENTERING_WORLD" then

@@ -210,23 +210,23 @@ local function drawMini(pos,rotation,force)
     local function project(n,e)
         return w/2+(e*cos+n*sin)*sx,h/2-(n*cos-e*sin)*sy
     end
-    local function segment(pool,n,a,b)
+    local function segment(n,a,b)
         if (a.c and a.c~=pos.c) or (b.c and b.c~=pos.c) then return n end
         local ax,ay=a.x-pos.x,pos.y-a.y
         local dx,dy=b.x-a.x,a.y-b.y
         local first,last=clipCircle(ax,ay,ax+dx,ay+dy,radius)
         if not first then return n end
         local x,y=project(ax+dx*first,ay+dy*first)
-        plot(pool,Minimap,n+1,x,y,project(ax+dx*last,ay+dy*last))
+        plot(m,Minimap,n+1,x,y,project(ax+dx*last,ay+dy*last))
         return n+1
     end
     local n=0
     if start then
         visibleSegments(pos,radius)
-        n=segment(m,0,start,points[index])
+        n=segment(0,start,points[index])
         for j=1,near.n do
             local i=near[j]
-            n=segment(m,n,points[i-1],points[i])
+            n=segment(n,points[i-1],points[i])
         end
     end
     finish(m,n)

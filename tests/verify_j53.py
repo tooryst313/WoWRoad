@@ -92,7 +92,6 @@ def delivery_fixture():
               objective("collect",302,requires=["normal"],acquisition=True,item=12)),
         group("use",row("useItem","objective",npc,questId=303,index=1,quantity=1,refs=[ref],
                       originId="Object:1",requires=["give"]))]
-    validate(sample)
     return sample
 
 
@@ -130,7 +129,6 @@ def craft_chain():
     first, second = sample["groups"][:2]
     first["craft"].append(row("extension", watch="accept", questId=901, requires=["hand"]))
     second["craft"].append(row("later", watch="accept", questId=902, requires=["hand"]))
-    validate(sample)
     return sample
 
 
@@ -238,35 +236,38 @@ def main():
               questId=809, minLevel=4)
     departing["groups"].insert(0, dict(id="entry", type="camp", name="Visite", instruction="",
                                       objectives=[], craft=[], point=tip["point"], optionalAccepts=[tip]))
-    validate(departing)
+    backlog = fixture()
+    backlog["groups"][0]["craft"] = [
+        row("step1", "skill", skill=393, quantity=1),
+        row("step2", "item", sample["groups"][0]["craft"][0]["point"],
+            item=6325, quantity=1, tracking="acquire", expireWhen=dict(recipe=7751)),
+        row("step3", "skill", skill=393, quantity=2),
+        row("extra", "item", item=2318, quantity=5, tracking="collect"),
+    ]
+    # Chaque simulation crée son propre état Lua. render valide la route lors du chargement.
+    cases = [
+        (sample, READER_CASES + REPORT_CASES + SECTOR_CASES),
+        (departing, ("visite",)),
+        (remaining_fixture(), ("actions",)),
+        (craft_chain(), ("suite",)),
+        (delivery_fixture(), ("acquisitions", "annexes", "manuel")),
+        (craft_fixture(), ("fifo", "expiration", "activation", "affichage", "mortCraft")),
+        (backlog, ("attente",)),
+    ]
+    if args.route:
+        data = json.loads(args.route.read_bytes())
+        route = data.get("route", data)
     with ZipFile(args.zip) as package:
         if not args.fast:
             print("Contrôles généraux", verify(package, luajit21, None, None))
         for runtime in (luajit21, lua51):
-            cases = READER_CASES + REPORT_CASES + SECTOR_CASES
-            for case in cases:
-                simulate(package, runtime, sample, case)
-            simulate(package, runtime, departing, "visite")
-            simulate(package, runtime, remaining_fixture(), "actions")
-            simulate(package, runtime, craft_chain(), "suite")
-            for scenario in ("acquisitions", "annexes", "manuel"):
-                simulate(package, runtime, delivery_fixture(), scenario)
-            for scenario in ("fifo", "expiration", "activation", "affichage", "mortCraft"):
-                simulate(package, runtime, craft_fixture(), scenario)
-            backlog = fixture()
-            backlog["groups"][0]["craft"] = [
-                row("step1", "skill", skill=393, quantity=1),
-                row("step2", "item", sample["groups"][0]["craft"][0]["point"],
-                    item=6325, quantity=1, tracking="acquire", expireWhen=dict(recipe=7751)),
-                row("step3", "skill", skill=393, quantity=2),
-                row("extra", "item", item=2318, quantity=5, tracking="collect"),
-            ]
-            simulate(package, runtime, backlog, "attente")
-            print(runtime.__name__, len(cases) + 12, "scénarios réussis")
+            count = 0
+            for fixture_route, scenarios in cases:
+                for case in scenarios:
+                    simulate(package, runtime, fixture_route, case)
+                    count += 1
+            print(runtime.__name__, count, "scénarios réussis")
             if args.route:
-                data = json.loads(args.route.read_bytes())
-                route = data.get("route", data)
-                validate(route)
                 simulate(package, runtime, route, "candidate")
                 print(runtime.__name__, "parcours sans actions facultatives", args.route.name)
 

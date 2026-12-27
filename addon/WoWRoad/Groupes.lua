@@ -12,9 +12,10 @@ local function pickup(o)
         and type(o.item)=="number" and o.item>0 and o.item%1==0
         and type(o.quantity)=="number" and o.quantity>0 and o.quantity%1==0
 end
-local byId,questTitles,craftRows = {},{},{}
+local byId,questTitles,craftRows,groupIndex = {},{},{},{}
 S.craftGroup={}
 for index, g in ipairs(route.groups) do
+    groupIndex[g.id]=index
     for _, o in ipairs(g.craft) do
         craftRows[#craftRows+1]=o
         S.craftGroup[o.id]=index
@@ -77,13 +78,31 @@ function S.Record(kind, value)
     if #events > 300 then table.remove(events,1) end
 end
 
+-- L'arrivée concerne le groupe desservi. Le repère de la ligne, s'il
+-- existe, sert uniquement au détour au départ. Ne pas déduire une
+-- arrivée d'une position inconnue.
+local function passedLocation(o,pos)
+    local condition=o.expireWhen
+    if not (pos and condition and condition.onArrival) then return false end
+    local group=route.groups[S.craftGroup[o.id]]
+    if S.Arrived(group.point or group.objectives[1].point,pos) then return true end
+    return condition.departureYards and S.Distance(pos,S.World(o.point))>condition.departureYards
+end
+
 local function expired(o,obs)
     local condition=o.expireWhen
     local st,id=S.state,o.id
     if st.expired[id] then return true end
-    local rank=condition.skill and obs.skills[condition.skill]
-    if not ((type(rank)=="number" and rank>=condition.minSkill) or
-            (condition.recipe and obs.recipes[condition.recipe]==true)) then return false end
+    if condition.afterGroup then
+        local first=S.craftGroup[id]
+        if st.cursor<first then return false end
+        if st.cursor<=groupIndex[condition.afterGroup] and st.groups[route.groups[first].id]~="skipped"
+            and not passedLocation(o,obs.position) then return false end
+    else
+        local rank=condition.skill and obs.skills[condition.skill]
+        if not ((type(rank)=="number" and rank>=condition.minSkill) or
+                (condition.recipe and obs.recipes[condition.recipe]==true)) then return false end
+    end
     -- Une validation déjà mémorisée reste une réussite.
     local record=st.collected[id]
     if st.manual[id] or st.acquired[id] or st.products[id] or
@@ -259,8 +278,8 @@ function S.Evaluate(o, obs)
     return done,count,need,note
 end
 
--- A stop containing only optional pickups never holds the cursor. Keep
--- its offers visible on the actual leg, only while passing their location.
+-- Un camp sans objectif bloquant est franchi aussitôt. Ses prises restent
+-- visibles à proximité pendant le départ, sans dévier le guidage.
 local function localOffers(cursor,pos)
     local offers={}
     local first=cursor-1
@@ -270,8 +289,6 @@ local function localOffers(cursor,pos)
         if S.state.groups[g.id]~="skipped" then
             for _,o in ipairs(g.optionalAccepts or {}) do
                 local p=o.point
-                -- An optional-only stop is passed immediately. Keep its nearby
-                -- offers visible during departure, without changing the route target.
                 local nearby=i<cursor and #g.objectives==0 and p and pos and pos.map==p.uiMapId
                     and not p.z and S.Distance(pos,S.World(p))<=115
                 if nearby or ((not p or o.showInGroup) and i==cursor) or (p and pos and pos.map==p.uiMapId and S.Arrived(p,pos)) then
@@ -288,7 +305,11 @@ end
 
 function S.OffersChanged()
     if not S.watchOffers then return false end
-    local nextOffers=localOffers(S.state.cursor,S.Position())
+    local pos=S.Position()
+    for _,o in ipairs(S.opportunities) do
+        if passedLocation(o,pos) then return true end
+    end
+    local nextOffers=localOffers(S.state.cursor,pos)
     if #nextOffers~=#S.localOffers then return true end
     for i,o in ipairs(nextOffers) do if S.localOffers[i]~=o then return true end end
     return false
@@ -311,7 +332,17 @@ local function available(o,obs)
     return true
 end
 
+local function showOffer(o)
+    S.opportunities[#S.opportunities+1]=o
+    S.rows[o.id]={optional=true}
+    if o.expireWhen and o.expireWhen.onArrival then S.watchOffers=true end
+end
+
 local function showCraft(o,here)
+    if o.expireWhen and o.expireWhen.afterGroup then
+        if not S.dead then showOffer(o) end
+        return
+    end
     local list=here and S.craftHere or S.pendingRows
     list[#list+1]=o
 end
@@ -429,9 +460,9 @@ function S.Refresh(obs)
         S.Record("groupe",g.id)
     end
     local current=route.groups[st.cursor]
-    trackCraft(current,obs)
     local previous=route.groups[st.cursor-1]
     S.watchOffers=(current and current.optionalAccepts) or (previous and previous.optionalAccepts)
+    trackCraft(current,obs)
     S.localOffers=localOffers(st.cursor,obs.position)
     for _,o in ipairs(S.localOffers) do
         local q=obs.quests[o.questId]
@@ -441,10 +472,7 @@ function S.Refresh(obs)
         for _,id in ipairs(o.requires or {}) do
             if not S.Evaluate(byId[id],obs) then unlocked=false end
         end
-        if unlocked and not S.Evaluate(o,obs) then
-            S.opportunities[#S.opportunities+1]=o
-            S.rows[o.id]={optional=true}
-        end
+        if unlocked and not st.expired[o.id] and not S.Evaluate(o,obs) then showOffer(o) end
     end
     local function usable(o)
         if not o or not S.Destination(o) then return false end

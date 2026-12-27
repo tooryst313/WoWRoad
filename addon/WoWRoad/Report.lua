@@ -19,10 +19,11 @@ local function section(at, status, data, reason)
         source=data and "direct" or nil}
 end
 
-local function lastComplete(previous, key, fallback)
+local function lastReading(previous,key,status,fallback)
     if not previous then return end
-    if previous[key.."Status"]=="ok" then
-        return {data=previous[key],capturedAt=previous[key.."CapturedAt"]}
+    local rows=previous[key]
+    if previous[key.."Status"]==status and (status=="ok" or (type(rows)=="table" and next(rows))) then
+        return {data=rows,capturedAt=previous[key.."CapturedAt"]}
     end
     return previous[fallback]
 end
@@ -34,7 +35,7 @@ local function questRecord(id,record,prior,closing,invalidXP)
     local oldRows=before and before.objectives or {}
     local rows={}
     -- Un progrès réel, même sur une seule ligne, interdit de rétablir
-    -- l'ensemble du journal précédent. Comparer avant le filtrage J5.
+    -- l'ensemble du journal précédent. Comparer avant de filtrer les valeurs de sortie.
     local changed=not before or (q.ready and not before.readyForTurnIn)
         or (q.ready==false and before.readyForTurnIn and q.rows and #q.rows>0)
     for i,row in ipairs(q.rows or {}) do
@@ -215,15 +216,6 @@ local function completedQuests(data,session,at,closing,invalidXP,ids,previous)
     end
 end
 
-local function previousPartial(previous,key,fallback)
-    if not previous then return end
-    local rows=previous[key]
-    if previous[key.."Status"]=="partial" and type(rows)=="table" and next(rows) then
-        return {data=rows,capturedAt=previous[key.."CapturedAt"]}
-    end
-    return previous[fallback]
-end
-
 local function journal(at, previous, closing, invalidXP, noPlayer)
     -- Réinitialisé par PLAYER_LOGIN et par tout changement de GUID.
     completeHistory=completeHistory or {active={},positive={},rendered={},inherited={},pending={}}
@@ -246,9 +238,9 @@ local function journal(at, previous, closing, invalidXP, noPlayer)
     local data={activeStatus="unavailable",completedStatus="unavailable",observedTurnIns=turnIns}
     activeQuests(data,session,at,closing or invalidXP,invalidXP,noPlayer)
     local snapshot=session.activeSnapshot
-    if data.activeStatus=="ok" and not data.activeSource then
+    if data.activeStatus=="ok" then
         session.activeSnapshot={data=data.active,capturedAt=at}
-    elseif closing and data.activeStatus~="ok" and snapshot and snapshot.capturedAt<=at then
+    elseif closing and snapshot and snapshot.capturedAt<=at then
         -- Les ID et compteurs encore lisibles concordent, ou le journal
         -- est totalement inaccessible. Ne pas redater les objectifs.
         data.activeReadStatus=data.activeStatus
@@ -257,18 +249,18 @@ local function journal(at, previous, closing, invalidXP, noPlayer)
         data.activeTotal,data.activeVisible=#snapshot.data,#snapshot.data
         data.activeStatus,data.activeSource="ok","session-snapshot"
     end
-    local previousCompleted=lastComplete(previous,"completed","lastCompleteCompleted")
+    local previousCompleted=lastReading(previous,"completed","ok","lastCompleteCompleted")
     local ids
     if noPlayer then data.completedCause="player-unavailable"
     else ids=read(log.GetAllCompletedQuestIDs) end
     completedQuests(data,session,at,closing,invalidXP,ids,previousCompleted)
     if data.activeStatus~="ok" then
-        data.lastCompleteActive=lastComplete(previous,"active","lastCompleteActive")
-        data.lastPartialActive=previousPartial(previous,"active","lastPartialActive")
+        data.lastCompleteActive=lastReading(previous,"active","ok","lastCompleteActive")
+        data.lastPartialActive=lastReading(previous,"active","partial","lastPartialActive")
     end
     if data.completedStatus~="ok" then
         data.lastCompleteCompleted=previousCompleted
-        data.lastPartialCompleted=previousPartial(previous,"completed","lastPartialCompleted")
+        data.lastPartialCompleted=lastReading(previous,"completed","partial","lastPartialCompleted")
     end
     local status=(data.activeStatus=="ok" and data.completedStatus=="ok") and "ok"
         or ((data.active or data.completed or data.activeTotal or next(turnIns)) and "partial" or "unavailable")

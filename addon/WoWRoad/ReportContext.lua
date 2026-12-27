@@ -149,16 +149,14 @@ local function hearthstone(at,bags,session,closing,invalidXP,noPlayer,section,be
     local result=section(at,place and count and "ok" or data and "partial" or "unavailable",data)
     if data then result.dataCapturedAt=math.min(bindAt,countAt) end
     if result.status=="ok" then
-        if readStatus=="ok" then
+        local fromBags=bindSource=="direct" and source=="bags"
+        if readStatus~="ok" then
+            result.source,result.readStatus="session-snapshot",readStatus
+            if fromBags and bags.source=="direct" then result.source="bags" end
+        end
+        if readStatus=="ok" or fromBags then
             session.hearthstone=result
             session.changed.hearthstone=nil
-        else
-            result.source,result.readStatus="session-snapshot",readStatus
-            if bindSource=="direct" and source=="bags" and bags.source=="direct" then result.source="bags" end
-            if bindSource=="direct" and source=="bags" then
-                session.hearthstone=result
-                session.changed.hearthstone=nil
-            end
         end
     elseif before then
         if before.status=="ok" and not before.retained then

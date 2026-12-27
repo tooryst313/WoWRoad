@@ -12,7 +12,13 @@ Le validateur refuse les surfaces d’objectif dessinées. Le jeu gère ses prop
 
 ## Invariants de guidage
 
-WoWRoad 1.3.1 suit les groupes de WoWPex 1.6.0 dans l’ordre prévu. Les choix locaux ne modifient ni la route ni ses dépendances. Les actions de jeu restent manuelles.
+WoWRoad 1.4.0 suit les groupes de WoWPex 1.6.2 dans l’ordre prévu. Le marqueur `X-Route-Expire-After-Group: 1` du TOC déclare la prise en charge de la borne facultative `expireWhen.afterGroup`. Les routes antérieures sans cette borne restent lisibles. Les choix locaux ne modifient ni la route ni ses dépendances. Les actions de jeu restent manuelles.
+
+### Reprise et compatibilité
+
+La progression est propre au personnage et au couple `id/revision` de la route. Changer la version du lecteur ne change aucune de ces clés. La mise à jour conserve le fichier actif `WoWRoad/Route.lua` et les deux SavedVariables par personnage, `WoWRoadCharacter` et `WoWRoadCharacterReport`. La collecte du rapport fonctionne aussi sans route.
+
+La borne de groupe suit la position dans la liste des groupes. Dans une suite `g9`, `g10`, `g11`, une offre bornée à `g10` reste disponible pendant ce groupe puis expire en entrant dans `g11`. Les preuves de métier et les crédits de quête restent indépendants de cette échéance. Une offre écartée ne débloque aucune étape principale.
 
 ### Dans le secteur courant
 
@@ -70,14 +76,19 @@ Pour un même objet, chaque hausse nette est attribuée une seule fois, dans l�
 
 ### Expiration des activités Craft
 
-Seules les lignes `craft` peuvent porter une condition facultative `expireWhen`. WoWPex choisit une des deux formes avec des entiers strictement positifs.
+Seules les lignes `craft` peuvent porter une condition facultative `expireWhen`. Les trois formes sont exclusives.
 
 | Condition | Expiration |
 |---|---|
 | `{"skill":165,"minSkill":10}` | Le rang observé en Travail du cuir atteint ou dépasse 10. |
 | `{"recipe":2152}` | La recette 2152 est connue. |
+| `{"afterGroup":"g10"}` | Le curseur dépasse le groupe g10 inclus ou le joueur ignore le groupe porteur de la proposition. |
 
-Une mesure inconnue ou un changement de groupe ne suffit pas à faire expirer une ligne. Pour un besoin partagé, la condition doit rendre l’ensemble de la demande inutile. À défaut, WoWPex omet le champ.
+Les conditions de métier utilisent des entiers strictement positifs. Une mesure inconnue ou un changement de groupe ne suffit pas à les satisfaire. Pour un besoin partagé, la condition doit rendre l’ensemble de la demande inutile. À défaut, WoWPex omet le champ.
+
+La forme `afterGroup` concerne les lignes `manual` sans quête, suivi ni observation. La borne désigne un groupe existant au même rang ou plus loin dans la route. Pour un déplacement, `onArrival: true` clôt la proposition dès l’arrivée au point du groupe porteur, ou au point de sa première action en l’absence de point de groupe. Dans ce cas, `departureYards` peut aussi définir la portée du repère de départ de la ligne, en yards entiers positifs. Sortir de cette portée clôt la proposition. Une position inconnue laisse la progression décider. La position ne clôt jamais une proposition future.
+
+Le manifeste indique cette capacité par `## X-Route-Expire-After-Group: 1`. Une route ancienne conserve ses règles sans migration. Les lignes bornées rejoignent les propositions **Facultatif** du groupe courant et quittent le guidage dès leur expiration. Un clic droit sur une prise ou un rendu facultatif écarte l’offre sans crédit de quête.
 
 WoWRoad mémorise l’expiration dans la progression du personnage, même si la preuve précède le groupe concerné. Une réussite déjà mémorisée reste acquise. Les activités expirées quittent le suivi visible et le guidage avant la répartition des gains, sans valider l’objectif ni redistribuer les crédits passés. La route d’origine reste intacte. Une reprise à zéro de la route efface aussi les expirations.
 
@@ -98,6 +109,8 @@ Chaque rubrique distingue la vérification (`checkedAt`) de la mesure (`dataCapt
 | `unavailable` | Pas de mesure courante fiable. `fallbackBlocked = unresolved-change` indique un changement non résolu. |
 
 Une demande de déconnexion ou de fermeture déclenche au plus une capture anticipée. Une annulation maintient le suivi des événements. Les changements de sacs, d’argent et de compétences font déjà l’objet d’une lecture immédiate. Un événement non résolu invalide le secours concerné jusqu’à une nouvelle lecture complète. Aucun relevé périodique au repos.
+
+La capacité du journal `activeCapacity` conserve sa source et sa date. Une limite inférieure au total annoncé ou au nombre de quêtes visibles invalide le relevé en cache. En cas d’échec de lecture à la fermeture, seule une mesure cohérente de la session peut servir de secours.
 
 Pour les quêtes, consulter séparément `activeSource`, `activeCapturedAt`, `activeReadStatus`, `activeCause` et leurs équivalents `completed*`. Les objectifs peuvent être repris ensemble si aucune ligne lisible, aucun changement non résolu et aucun écart d’effectif ne contredit le relevé. Les rendus observés gardent leur propre date.
 

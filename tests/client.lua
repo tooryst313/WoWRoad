@@ -30,12 +30,7 @@ function CreateFrame(_,_,parent)local f=widget();f.parent=parent;widgets[#widget
 function methods:SetParent(parent)self.parent=parent end
 function methods:GetParent()return self.parent end
 function methods:EnableMouseMotion(on)self.motion=on end
-function methods:CreateFontString()
-    local f=widget()
-    self.fontStrings=rawget(self,"fontStrings") or {}
-    self.fontStrings[#self.fontStrings+1]=f
-    return f
-end
+function methods:CreateFontString()return widget()end
 function methods:CreateTexture()
     local f=widget()
     self.textures=rawget(self,"textures") or {}
@@ -412,11 +407,10 @@ function testGeography()
     assert(calls==0)
 end
 
-function testFlexibleNavigation()
+local function flexiblePoints()
     send('PLAYER_LOGIN')
     local a={uiMapId=1411,frame='era',x=45,y=69}
     local b={uiMapId=1411,frame='era',x=46.2,y=69}
-    local o={id='flex-test',kind='objective',point=a,spawns={a,b}}
     local aw,bw=ns.World(a),ns.World(b)
     local mid={c=aw.c,map=aw.map,x=(aw.x+bw.x)/2,y=(aw.y+bw.y)/2}
     local d=ns.Distance(aw,bw)
@@ -424,6 +418,12 @@ function testFlexibleNavigation()
         return {c=aw.c,map=aw.map,x=mid.x+(bw.x-aw.x)*delta/d,y=mid.y+(bw.y-aw.y)*delta/d}
     end
     assert(d>40)
+    return a,b,aw,bw,at
+end
+
+function testFlexibleNavigation()
+    local a,b,aw,bw,at=flexiblePoints()
+    local o={id='flex-test',kind='objective',point=a,spawns={a,b}}
     assert(ns.Waypoint(o,at(-10),100)==a)
     assert(ns.Waypoint(o,at(1),100.5)==a,'stabilité à deux yards de différence')
     assert(ns.Waypoint(o,at(5),101)==b,'saut sans atteindre le point A : dix yards de gain')
@@ -438,16 +438,10 @@ function testFlexibleNavigation()
 end
 
 function testFlexibleTrace()
-    send('PLAYER_LOGIN')
-    local a={uiMapId=1411,frame='era',x=45,y=69}
-    local b={uiMapId=1411,frame='era',x=46.2,y=69}
+    local a,b,aw,bw,at=flexiblePoints()
     local o={id='flex-path',questId=788,kind='objective',index=1,point=a,spawns={a,b},label='Sangliers'}
     ns.route.groups[ns.state.cursor].objectives={o};ns.rows={[o.id]={count=0,need=10}}
     ns.aim=o
-    local aw,bw=ns.World(a),ns.World(b)
-    local mid={c=aw.c,map=aw.map,x=(aw.x+bw.x)/2,y=(aw.y+bw.y)/2}
-    local d=ns.Distance(aw,bw)
-    local function at(delta)return {c=aw.c,map=aw.map,x=mid.x+(bw.x-aw.x)*delta/d,y=mid.y+(bw.y-aw.y)*delta/d} end
     pos=at(-10)
     Minimap:SetSize(200,200)
     C_Minimap={GetViewRadius=function()return 100 end}

@@ -99,7 +99,7 @@ C_SkillInfo={}
 -- Différencier une case vide d'une erreur, d'une valeur masquée ou d'une
 -- case qui signale encore un identifiant mais n'expose plus la quantité.
 local second
-C_Container.GetContainerItemInfo=function(bag,slot)
+C_Container.GetContainerItemInfo=function(_,slot)
     if slot==1 then return {itemID=2318,stackCount=1} end
     if slot==2 then return second() end
     if slot==4 then return {itemID=2318,stackCount=2} end

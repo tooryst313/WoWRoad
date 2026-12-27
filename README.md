@@ -1,73 +1,29 @@
-# WoWRoad 1.3.1 pour WoW Forever
+# WoWRoad 1.4.0 pour WoW Forever
 
 WoWRoad guide le personnage le long d’une route produite par WoWPex. Le panneau affiche les quêtes et les métiers. La flèche et les cartes indiquent la destination. Toutes les actions de jeu restent manuelles. Le rapport du personnage est enregistré localement, même sans route.
 
-## Version 1.3.1 du 23 décembre 2026
+## Rappels facultatifs
 
-Cette version accompagne WoWPex 1.6.0. Dans le secteur courant, le guidage peut alterner entre une collecte et un combat ou proposer deux positions successives pour la même quête. Il tient compte des passages récents, y compris devant les autres objectifs actifs.
+Cette version accompagne WoWPex 1.6.2. Le TOC annonce la prise en charge de `expireWhen.afterGroup` avec `X-Route-Expire-After-Group: 1`. Les schémas restent `wowroad.route/1` et `wowroad.character-report/2`.
 
-- En **mode automatique**, le lecteur compare les positions admissibles à proximité. Un faible écart de distance ne suffit pas à changer de cible. La visite d’un point ne valide aucun objectif de quête.
-- Pour **fixer un objectif** dans un secteur à plusieurs objectifs admissibles, cliquez sur sa ligne. La mention **[Fixé]** apparaît. Cliquez à nouveau pour revenir au choix automatique. La fixation cesse aussi quand la ligne est terminée ou n’est plus admissible.
-- **En combat**, le lecteur conserve le chemin utilisable tant que la cible reste admissible. Un changement demandé peut donc attendre la sortie du combat.
-- Dans le **panneau**, le titre suit l’action guidée. « Suite » ignore les étapes déjà accomplies. Une offre métier qui exige un rendu facultatif reste masquée tant que son préalable n’est pas confirmé.
+Le panneau principal rassemble les rappels de transport, de foyer et de service sous **Facultatif**, avec les offres de quête. Un clic gauche guide vers le repère disponible. Un clic droit retire le rappel ou écarte l’offre de quête sans la créditer. Ignorer ces lignes laisse le parcours se dérouler normalement. Quand une occasion expire, le guidage du détour associé s’arrête. Le panneau Craft conserve son suivi des métiers, y compris les collectes activées aux groupes précédents.
 
-Les formats restent `wowroad.route/1` et `wowroad.character-report/2`. Les [invariants de guidage](contract/README.md#invariants-de-guidage) détaillent le choix des points, la mémoire des visites et la reprise du tracé.
+Les anciennes routes restent lisibles. Seules les lignes assorties d’une [borne de progression](contract/README.md#expiration-des-activités-craft) suivent cette nouvelle règle.
 
-## Version 1.3.0 du 20 décembre 2026
-
-En combat, le guidage conserve le point d’apparition déjà relié au tracé tant qu’il reste admissible. WoWRoad continue d’enregistrer les points visités pour la reprise du parcours.
-
-La case **Dans le panneau principal** déplace les activités de métier du groupe courant entre les deux panneaux. Le suivi et les détours restent actifs. Le panneau Craft indique aussi la plus ancienne activité encore en attente et son groupe d’origine.
-
-Quand plusieurs collectes demandent le même objet, chaque gain est compté une seule fois, dans l’ordre de la route. Une activité peut expirer dès qu’un rang de métier ou une recette observée satisfait la condition prévue. Pendant le retour au corps, le suivi conserve le dernier relevé lisible.
-
-## Version 1.2.1 du 20 décembre 2026
-
-À la déconnexion, WoWRoad privilégie la lecture finale de chaque rubrique. Si elle échoue, le rapport conserve le dernier relevé fiable de la session lorsque les événements observés le permettent. Les dates de mesure et de vérification restent distinctes. Cette protection couvre notamment le journal et ses compteurs, les compétences, les sacs, les sorts, l’équipement et l’argent. Le rapport distingue aussi la présence de la pierre de foyer de sa destination.
-
-Les recettes apprises restent connues sans rouvrir les fenêtres de métiers. Une consultation filtrée complète le livre et conserve la date des recettes absentes de la vue. Une réponse négative explicite retire la recette concernée. L’oubli du métier invalide le livre. Les rangs et plafonds proviennent en priorité des compétences du personnage.
-
-Le guidage conserve le tracé utilisable pendant un recalcul, y compris si le combat suspend la recherche. La minicarte et la carte du monde adoptent ensemble le trajet de remplacement. Le dessin de la minicarte et la rotation de la flèche peuvent se rafraîchir entre deux contrôles de progression.
-
-## Version 1.2.0 du 19 décembre 2026
-
-Le lecteur suit les groupes et les dépendances dans l’ordre prévu par la route. Le générateur choisit les quêtes, construit les boucles et regroupe les objectifs.
-
-- Sur la **minicarte**, seule la destination active apparaît en doré. Les autres points d’apparition restent disponibles pour le calcul du trajet. Pendant une marche calculée en jeu, la flèche peut reprendre le tracé un peu plus loin si vous avez dépassé un virage. Un écart important ou persistant déclenche un nouveau calcul.
-- Quand la route prévoit une **acquisition**, le lecteur la mémorise dès que les sacs ou le journal confirment la quantité demandée. Les deux compteurs ne s’additionnent pas. Si la quête n’apparaît pas au journal, le panneau peut proposer de confirmer une prise, une acquisition ou un rendu par clic droit. Seule la ligne choisie est confirmée. L’utilisation ou la remise de l’objet reste une étape distincte.
-- À la **déconnexion**, si la barre d’expérience devient illisible ou revient à un niveau antérieur, WoWRoad peut reprendre ensemble le niveau, l’XP et le seuil du dernier relevé fiable de la session. Si un gain ou un changement de niveau reste à vérifier, l’XP courante reste inconnue.
-
-Les activités de métier et les prises ou rendus facultatifs peuvent être ignorés. Une ligne de stock suit au plus un compteur natif. Si plusieurs actions consomment le même objet, le stock demandé peut réapparaître. La collecte cumulative peut manquer un objet aussitôt consommé. Les conseils de métier restent indicatifs.
+[Historique des versions](CHANGELOG.md) · [Invariants de guidage et de reprise](contract/README.md#invariants-de-guidage)
 
 Le dépôt contient des scénarios synthétiques et un exemple public. Les rapports du joueur restent locaux.
 
 ## Installer ou mettre à jour
 
-Le paquet `WoWRoad-1.3.1.zip` contient quatre dossiers qui forment un seul addon. Les modules de navigation se chargent à la demande.
+Le paquet `WoWRoad-1.4.0.zip` contient quatre dossiers qui forment un seul addon. Les modules de navigation se chargent à la demande. Le fichier `.sha256` permet de vérifier l’intégrité du ZIP avant extraction.
 
-1. Fermez WoW et extrayez le ZIP dans un dossier temporaire.
+1. Fermez WoW et WoWPex et extrayez le ZIP dans un dossier temporaire.
 2. Pour conserver la route active lors d’une mise à jour, **excluez le fichier `WoWRoad/Route.lua` du ZIP** lors de la copie. Le paquet contient une route vide. Conservez les SavedVariables de vos personnages.
-3. Copiez les quatre dossiers dans `_forever_/Interface/AddOns`.
+3. Fusionnez `WoWRoad`, `WoWRoad_Nav`, `WoWRoad_Nav_EK` et `WoWRoad_Nav_Kalimdor` avec leurs dossiers respectifs dans `_forever_/Interface/AddOns`. Conservez les fichiers locaux absents du paquet.
+4. Vérifiez la version `1.4.0` dans `WoWRoad/WoWRoad.toc`. Lors d’une mise à jour, vérifiez que l’empreinte de la route existante reste inchangée.
 
 Le lecteur fonctionne de manière autonome. Une route au [format documenté](contract/README.md) permet le guidage. La collecte fonctionne aussi sans route active.
-
-## Construire
-
-Depuis la racine du dépôt, utilisez Python 3.12 et Git. Le script assemble les fichiers du commit local `HEAD`. Préparez la révision Polestar indiquée dans un cache distinct.
-
-```powershell
-git init --bare work/polestar-cache
-git -C work/polestar-cache fetch --depth 1 https://github.com/Polestar-Guides/polestar.git 5c8ae36b4b91d464b1492b80314ba8ea98f2e59f
-py -3.12 -B tools/package.py --polestar work/polestar-cache --out dist/WoWRoad-1.3.1.zip --empty
-```
-
-Pour une distribution, utilisez toujours `--empty`. Le script écrit l’empreinte SHA-256 à côté du ZIP. Sans option de route, il inclut l’exemple public. Le fichier `WoWRoad/SOURCE.txt` du paquet indique la version et les révisions de WoWRoad et de Polestar.
-
-Pour les contrôles généraux, les scénarios du lecteur et ceux de la collecte, installez Lupa 2.8 puis exécutez hors jeu la commande suivante.
-
-```powershell
-py -3.12 -B tests/verify_j53.py --zip dist/WoWRoad-1.3.1.zip
-```
 
 ## Guidage et commandes
 
@@ -75,10 +31,25 @@ WoWRoad collecte automatiquement le rapport avec ou sans route active. Le jeu en
 
 « Carte » ouvre la carte de la destination hors combat. Les repères W du groupe actif montrent les quêtes disponibles et leurs compteurs au survol. Le nombre indique plusieurs quêtes au même endroit. Un clic gauche sélectionne une étape ou bascule la fixation dans un secteur multi-objectifs. Un clic droit confirme une étape manuelle. Les détours suspendent le guidage des quêtes jusqu’à la reprise.
 
+Dans un secteur, un clic gauche sur une ligne admissible fixe l’objectif si plusieurs lignes sont disponibles. Un second clic rétablit le choix automatique. En combat, le guidage garde le chemin utilisable tant que sa cible reste valide. Une visite de point ne confirme aucune quête.
+
 La case **Dans le panneau principal** affiche les activités Craft du groupe courant en bleu après les objectifs de quête. Décochez-la pour les retrouver dans le panneau Craft. La case conserve son état pour le personnage et la route. Elle ne suspend ni le suivi ni le détour en cours.
 
 Le panneau Craft indique le nombre d’activités antérieures en attente et affiche uniquement la plus ancienne encore admissible, avec son numéro de groupe. À sa réalisation ou son expiration, la suivante apparaît. Le suivi continue en arrière-plan pour toutes les activités. Un clic gauche sur une activité située lance un détour facultatif. **Reprendre** revient au guidage des quêtes. Les prolongations sur place sans destination conservent le guidage en cours.
 
 Utilisez `/wowroad etat` et `/wowroad zone` pour contrôler le groupe, la destination et le nombre de positions sur la carte. `/wowroad repartir confirmer` reprend la route active pour ce personnage en relisant les quêtes, sans effacer les autres routes ni le rapport. Les commandes de service dépendent des positions documentées par la route.
+
+## Construction et vérification locales
+
+Le [script de construction](tools/package.py) lit la révision Git courante de WoWRoad et la révision Polestar épinglée dans la [notice](NOTICE.md). Les modifications locales absentes de la révision sont exclues. Pour créer un paquet sans parcours, utilisez `--empty`. Sans cette option, le script embarque l’exemple public ou la route passée avec `--route`. Réservez ce dernier cas à vos essais privés.
+
+Depuis la racine du dépôt, ces commandes supposent Python 3.11 ou 3.12, Git, un dépôt Polestar voisin contenant la révision indiquée et Lupa 2.8 avec LuaJIT et Lua 5.1. Le fichier ZIP de sortie doit être absent.
+
+```powershell
+py -3 -B -X utf8 tools/package.py --polestar ..\Polestar --empty --out dist/WoWRoad-1.4.0.zip
+py -3 -B -X utf8 tests/verify_j53.py --zip dist/WoWRoad-1.4.0.zip
+```
+
+Le [banc du lecteur](tests/verify_j53.py) vérifie le contrat, le chargement des modules, le suivi des objectifs, les rapports et la navigation. L’option `--route` ajoute le rejeu hors jeu d’un export JSON. Le [banc général](tests/verify.py) peut aussi produire un rapport synthétique avec `--report-out`. Ces contrôles utilisent un client simulé.
 
 [Contrat des formats](contract/README.md) · [Sources et crédits](NOTICE.md) · [Licence](LICENSE)
