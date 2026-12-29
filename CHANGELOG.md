@@ -1,5 +1,12 @@
 # Historique de WoWRoad
 
+## Version 1.5.0
+
+- Les conseils d’équipement restent disponibles dans les sacs et au rendu d’une quête si une pièce sans statistiques exploitables occupe un emplacement sans lien avec les objets à comparer. Un choix incertain suspend le classement des récompenses.
+- Le premier groupe d’une route peut proposer un nettoyage facultatif du journal. **Continuer** conserve les quêtes restantes et mémorise le passage du groupe pour cette révision de route.
+- Avant des prises exigeant de la place, le lecteur vérifie le journal et limite les abandons proposés au nombre de places manquantes. Toute action sur le journal reste manuelle.
+- Les marqueurs `X-WoWRoad-Journal-Cleanup: 1` et `X-WoWRoad-Abandon: 1` indiquent la prise en charge de ces deux types d’étapes. Les formats restent `wowroad.route/1` et `wowroad.character-report/2`.
+
 ## Version 1.4.0
 
 - Les propositions de transport, de foyer et de service peuvent rester visibles jusqu’à la fin d’un groupe. Le panneau principal les réunit avec les offres de quête sous **Facultatif**.

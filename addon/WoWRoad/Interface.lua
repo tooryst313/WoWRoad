@@ -112,6 +112,7 @@ end
 
 local function heading(o)
     if not o then return "Prérequis en attente" end
+    if o.kind=="abandon" then return "Vérifier la place au journal" end
     local status=S.rows[o.id]
     local text=actionLabel(o,status and status.note)
     if o.kind=="accept" or o.kind=="turnin" then text=text:gsub(" — .*$","") end
@@ -121,6 +122,17 @@ end
 local function header(g)
     local st=S.state
     if S.dead then return "Guidage suspendu",S.corpse and "Fantôme · retour au corps" or "Reprise à la résurrection" end
+    local advice=S.journalAdvice
+    if advice then
+        if advice.cleanup then
+            return "Nettoyage facultatif du journal",advice.message or
+                "Tu peux abandonner ces quêtes dans le journal.\nContinuer conserve les quêtes restantes."
+        end
+        if advice.message then return "Journal à vérifier",advice.message end
+        local n=#advice.rows
+        return "Journal de quêtes", "Il manque "..n..(n==1 and " place. " or " places. ")..
+            "Abandonne uniquement les quêtes indiquées dans le journal du jeu."
+    end
     local main,retired
     for _,o in ipairs(g and g.objectives or {}) do
         local row=S.rows[o.id]
@@ -231,14 +243,23 @@ function S.Paint()
     local title,tip=header(g)
     routeBox.title:SetText(g and (st.cursor.."/"..n.."  "..title) or title)
     routeBox.tip:SetText(tip)
-    routeBox.action:SetText(st.detour and "Reprendre" or "Vendeur")
+    routeBox.action:SetText(S.journalAdvice and S.journalAdvice.cleanup and "Continuer"
+        or st.detour and "Reprendre" or "Vendeur")
     routeBox.bags:SetText(S.obs.free==0 and "|cffff7050Sacs pleins|r" or ((S.obs.free or "?").." places libres"..(S.obs.slots and (" / "..S.obs.slots) or "")))
     local objectives,craft={},{}
-    for _,o in ipairs(g and g.objectives or {}) do objectives[#objectives+1]=o end
+    for _,o in ipairs(g and g.objectives or {}) do
+        if o.kind~="abandon" then objectives[#objectives+1]=o end
+    end
     for _,o in ipairs(S.opportunities) do objectives[#objectives+1]=o end
     local current=st.craft and objectives or craft
     for _,o in ipairs(S.craftHere) do current[#current+1]=o end
-    rows(routeBox,objectives)
+    if S.journalAdvice then
+        local list,y=S.journalAdvice.rows or {},0
+        for i,o in ipairs(list) do
+            y=row(routeBox,i,y,"#"..o.questId.." · "..o.label,{1,.84,.48},nil)
+        end
+        crop(routeBox,#list,y)
+    else rows(routeBox,objectives) end
     craftBox.check:SetChecked(st.craft)
     -- Les activités précédentes continuent d'être suivies dans l'ordre de la route.
     local oldest=S.pendingRows[1]
@@ -279,7 +300,10 @@ local function build()
     end)
     routeBox.bags=routeBox:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
     routeBox.bags:SetPoint("BOTTOMRIGHT",-12,14)
-    routeBox.action=button(routeBox,"Vendeur",function() service("vendor") end)
+    routeBox.action=button(routeBox,"Vendeur",function()
+        if S.journalAdvice and S.journalAdvice.cleanup then S.Skip();refresh()
+        else service("vendor") end
+    end)
     routeBox.action:SetPoint("BOTTOMLEFT",12,8);routeBox.action:SetSize(144,22)
     routeBox.map=button(routeBox,"Carte",function()
         local p=S.Destination(S.Guidance())
@@ -360,6 +384,10 @@ tracker:SetScript("OnEvent",function(_,event,a,b)
         WoWRoadCharacter=WoWRoadCharacter or {};S.Open(WoWRoadCharacter)
         S.ObserveHistory();S.ObserveLife(event);build();ready=true;refresh()
     elseif ready then
+        if S.journalChanges and (event=="QUEST_ACCEPTED" or event=="QUEST_REMOVED" or event=="QUEST_TURNED_IN") then
+            local id=event=="QUEST_ACCEPTED" and S.readable(b) or S.readable(a)
+            if type(id)=="number" and id>0 then S.journalChanges[id]=event=="QUEST_ACCEPTED" end
+        end
         if event=="QUEST_TURNED_IN" and type(a)=="number" then S.state.history[a]=true;S.Record(event,a)
         elseif event=="QUEST_ACCEPTED" then S.Record(event,b or a)
         elseif event=="PLAYER_LOGOUT" or event=="PLAYER_LEAVING_WORLD" then
@@ -373,6 +401,9 @@ tracker:SetScript("OnEvent",function(_,event,a,b)
         dirty=true
     end
 end)
+if S.journalChanges and (not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid("QUEST_REMOVED")) then
+    tracker:RegisterEvent("QUEST_REMOVED")
+end
 for _,event in ipairs({"PLAYER_LOGIN","PLAYER_ENTERING_WORLD","PLAYER_LEAVING_WORLD","PLAYER_LOGOUT","PLAYER_MONEY","PLAYER_DEAD","PLAYER_ALIVE","PLAYER_UNGHOST","QUEST_LOG_UPDATE","QUEST_ACCEPTED","QUEST_TURNED_IN","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED","SPELLS_CHANGED","TRADE_SKILL_LIST_UPDATE","PLAYER_LEVEL_UP","PLAYER_XP_UPDATE","ZONE_CHANGED_NEW_AREA","DISPLAY_SIZE_CHANGED","UI_SCALE_CHANGED"}) do
     if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid(event) then tracker:RegisterEvent(event) end
 end

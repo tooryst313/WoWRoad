@@ -94,14 +94,32 @@ function S.Quest(id,active)
     return q
 end
 
+-- Un événement annonce un changement. Seule la relecture du journal
+-- confirme les places disponibles, quelle que soit la raison de la sortie.
+local function reliableJournal(active,total,partial,cap)
+    if not active or partial or type(cap)~="number" or cap<=0 or cap%1~=0
+        or type(total)~="number" or total<0 or total>cap or total%1~=0 then return false end
+    local visible=0
+    for id in pairs(active) do
+        if id%1~=0 then return false end
+        visible=visible+1
+    end
+    if visible~=total then return false end
+    for id,present in pairs(S.journalChanges) do
+        if (active[id]~=nil)==present then S.journalChanges[id]=nil end
+    end
+    return not next(S.journalChanges)
+end
+
 function S.Sample()
     local log=C_QuestLog or {}
     local obs={at=time(),level=read(UnitLevel,"player"),
         position=S.Position(),copper=read(GetMoney),quests={},items={},skills={},recipes={}}
-    local active,activeCount=S.Journal()
+    local active,activeCount,partial=S.Journal()
+    local cap=read(log.GetMaxNumQuestsCanAccept)
+    if S.journalChanges then obs.journalVerified=reliableJournal(active,activeCount,partial,cap) end
     active=active or {}
     obs.active=active
-    local cap=read(log.GetMaxNumQuestsCanAccept)
     if type(cap)=="number" and cap>0 and type(activeCount)=="number" then
         obs.journalFree=math.max(0,cap-activeCount)
     end
@@ -114,6 +132,14 @@ function S.Sample()
     for id in pairs(active) do if not quests[id] then quest(id) end end
     local getItem=C_Item and C_Item.GetItemCount or GetItemCount
     for id in pairs(items) do obs.items[id]=read(getItem,id,false) end
+    local first=S.state and S.state.cursor==1 and S.route.groups[1]
+    if first and first.journalCleanup then
+        for _,o in ipairs(first.objectives) do
+            for _,id in ipairs(o.cleanupItems or {}) do
+                if obs.items[id]==nil then obs.items[id]=read(getItem,id,false) end
+            end
+        end
+    end
     for id in pairs(skills) do
         local info=read(C_SkillInfo and C_SkillInfo.GetSkillLineInfoByID,id)
         if info then obs.skills[id]=safe(info.rank) end

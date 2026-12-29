@@ -8,7 +8,7 @@ from pathlib import Path
 
 SCHEMA = "wowroad.route/1"
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
-NORMAL = {"manual", "level", "accept", "objective", "turnin", "arrive"}
+NORMAL = {"manual", "level", "accept", "objective", "turnin", "arrive", "abandon"}
 CRAFT = {"item", "skill", "product", "manual", "book", "recipe"}
 
 
@@ -142,7 +142,7 @@ def watch_fields(row, craft):
         need(integer(row["minLevel"], 0, 60), f"{key} — niveau minimal invalide.")
 
 
-def action(row, kinds, seen, prior, frames):
+def action(row, kinds, seen, prior, frames, *, cleanup=False):
     need(isinstance(row, dict), "Action attendue.")
     key, kind = row.get("id"), row.get("kind")
     need(identifier(key) and key not in seen and text(row.get("label")), f"Identité d’action invalide ou répétée : {key}.")
@@ -151,8 +151,20 @@ def action(row, kinds, seen, prior, frames):
     requires = row.get("requires", [])
     need(isinstance(requires, list) and all(isinstance(dep, str) and dep in prior for dep in requires),
          f"{key} — dépendance manquante ou placée après cette action.")
-    if kind in {"accept", "objective", "turnin"}:
+    if kind in {"accept", "objective", "turnin", "abandon"}:
         need(integer(row.get("questId")), f"{key} — identifiant de quête invalide.")
+    if cleanup or "cleanupItems" in row:
+        need(cleanup and kind == "abandon" and row.keys() <= {"id", "kind", "questId", "label", "cleanupItems"},
+             f"{key} — suggestion de nettoyage facultatif invalide.")
+        if "cleanupItems" in row:
+            items = row["cleanupItems"]
+            need(isinstance(items, list) and items and all(integer(item) for item in items)
+                 and len(set(items)) == len(items), f"{key} — objets de collecte invalides ou répétés.")
+    elif kind == "abandon":
+        need(set(row) == {"id", "kind", "questId", "label", "requiredFree"} and integer(row["requiredFree"]),
+             f"{key} — abandon manuel sans repère, avec un nombre positif de places libres requis.")
+    else:
+        need("requiredFree" not in row, f"{key} — requiredFree est réservé à l’abandon manuel.")
     if kind == "accept":
         need(integer(row.get("minLevel"), 0, 60), f"{key} — niveau minimal invalide.")
     if kind == "objective":
@@ -179,6 +191,23 @@ def action(row, kinds, seen, prior, frames):
     seen.add(key)
 
 
+def check_cleanup_uses(group, suggested):
+    """Un conseil facultatif ne doit pas viser une quête utilisée par la suite."""
+    refs = list(group.get("instructionQuests", []))
+    for field in ("objectives", "craft", "optionalAccepts", "optionalTurnins"):
+        for row in group.get(field, []):
+            refs.extend(row[key] for key in ("questId", "rewardQuestId") if key in row)
+            conditions = row.get("conditions", {})
+            need(isinstance(conditions, dict), f"{row['id']} — conditions de quête invalides.")
+            for key in ("preQuestSingle", "preQuestGroup", "parentQuest", "availableStartingWith"):
+                if key in conditions:
+                    value = conditions[key]
+                    refs.extend(value if isinstance(value, list) else [value])
+    for ref in refs:
+        need(type(ref) is int and abs(ref) not in suggested,
+             f"{group['id']} — quête du nettoyage facultatif utilisée dans la suite ou référence invalide ({ref}).")
+
+
 def validate(route):
     need(isinstance(route, dict) and route.get("schema") == SCHEMA and identifier(route.get("id")) and
          text(route.get("name")) and integer(route.get("revision")), "Enveloppe de route WoWRoad invalide.")
@@ -196,7 +225,8 @@ def validate(route):
         point(service.get("point"), frames)
 
     seen, prior, offered, craft_returns = set(), set(), set(), set()
-    group_index, bounds = {}, []
+    group_index, bounds, journal = {}, [], []
+    cleanup_ids = set()
     for index, group in enumerate(groups):
         need(isinstance(group, dict), "Groupe attendu.")
         group_id = group.get("id")
@@ -215,6 +245,18 @@ def validate(route):
         turnins = group.get("optionalTurnins", [])
         need(all(isinstance(rows, list) for rows in (objectives, craft, optional, turnins)),
              f"{group_id} — listes d’actions invalides.")
+        if "journalCleanup" in group:
+            need(index == 0 and group_id == "journal-cleanup" and group["journalCleanup"] is True
+                 and group["type"] == "camp" and group["name"] == "Nettoyage facultatif du journal"
+                 and group["instruction"] == "" and objectives and not craft
+                 and set(group) == {"id", "type", "name", "instruction", "objectives", "craft", "journalCleanup"},
+                 f"{group_id} — le nettoyage facultatif exige un premier camp dédié sans repère.")
+            for row in objectives:
+                action(row, {"abandon"}, seen, prior, frames, cleanup=True)
+                need(row["questId"] not in cleanup_ids, f"{group_id} — suggestion de quête répétée.")
+                cleanup_ids.add(row["questId"])
+            # Les conseils ne font partie d’aucune dépendance et ne libèrent aucune place prévue.
+            continue
         if not objectives:
             need(group["type"] == "camp" and optional and not turnins and not craft and "point" in group,
                  f"{group_id} — passage facultatif sans camp local.")
@@ -226,11 +268,27 @@ def validate(route):
         if group["type"] == "travel":
             need(isinstance(objectives[0], dict) and objectives[0].get("kind") == "arrive",
                  f"{group_id} — le trajet doit commencer par une arrivée.")
+        abandon = any(isinstance(row, dict) and row.get("kind") == "abandon" for row in objectives)
+        if abandon:
+            need(group["type"] == "camp" and not craft and not optional and not turnins and
+                 "point" not in group and "instructionQuests" not in group,
+                 f"{group_id} — les abandons exigent un camp dédié sans repère ni activité annexe.")
         for row in objectives:
             need(isinstance(row, dict) and not row.get("optional"), "Ligne bloquante facultative.")
             need("showInGroup" not in row, "Affichage de prise facultative sur une ligne principale.")
             action(row, NORMAL, seen, prior, frames)
-            prior.add(row["id"])
+            if abandon:
+                # The player can make room without dropping any of these quests.
+                # No later action may rely on a particular abandonment.
+                need(row["kind"] == "abandon" and row["requiredFree"] == objectives[0]["requiredFree"],
+                     f"{group_id} — abandons seuls et même nombre de places libres pour tout le groupe.")
+            else:
+                prior.add(row["id"])
+        if abandon:
+            suggested = {row["questId"] for row in objectives}
+            need(len(suggested) == len(objectives),
+                 f"{group_id} — quête à abandonner répétée.")
+            journal.append((index, suggested, objectives[0]["requiredFree"]))
         rewards = {row["id"]: row["questId"] for row in objectives if row["kind"] == "turnin"}
         choices = {}
         for row in craft:
@@ -263,9 +321,16 @@ def validate(route):
             action(row, {"turnin"}, seen, prior | offered, frames)
             need("point" in row and "showInGroup" not in row,
                  f"{group_id} — rendu facultatif sans repère ou affichage incorrect.")
+        if cleanup_ids:
+            check_cleanup_uses(group, cleanup_ids)
     for key, start, end in bounds:
         need(group_index.get(end, -1) >= start,
              f"{key} — expireWhen.afterGroup désigne un groupe absent ou antérieur ({end}).")
+    for index, suggested, count in journal:
+        following = groups[index + 1]["objectives"][:count] if index + 1 < len(groups) else []
+        pickups = {row["questId"] for row in following if row["kind"] == "accept"}
+        need(len(pickups) == count and pickups.isdisjoint(suggested),
+             f"{groups[index]['id']} — le groupe suivant doit commencer par {count} prises distinctes des abandons.")
     need(prior, "Aucune étape principale.")
 
 

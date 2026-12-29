@@ -1059,6 +1059,82 @@ function testEquipment()
         assert(ns.RewardChoice()==2 and hasMark(second,"disc-16.tga"))
     end
 
+    -- Un bijou à effet seul ne doit pas masquer les améliorations du torse.
+    local worn={[5]="item:1",[13]="item:5"}
+    local bagLink="item:2"
+    local locations={["item:5"]="INVTYPE_TRINKET",["item:6"]="INVTYPE_TRINKET"}
+    power["item:6"]=8
+    GetInventoryItemLink=function(_,slot)return worn[slot] end
+    C_Container.GetContainerItemLink=function()return bagLink end
+    local originalInfo=C_Item.GetItemInfo
+    C_Item.GetItemInfo=function(link)
+        local loc=locations[link]
+        if not loc then return originalInfo(link) end
+        return link,link,2,1,1,"Armure","Divers",1,loc,nil,10,4,0
+    end
+    send("PLAYER_EQUIPMENT_CHANGED",13);tick()
+    assert(hasMark(bag,"qol-upgrade.tga"),"sac bloqué par un bijou sans statistiques")
+    assert(ns.RewardChoice()==2 and hasMark(second,"disc-16.tga") and hasMark(second,"qol-upgrade.tga"))
+
+    -- L'autre emplacement de bijou est vide. Attendre les deux verdicts avant de classer.
+    choices[1],bagLink="item:6","item:6"
+    send("QUEST_COMPLETE");tick()
+    assert(not hasMark(bag,"qol-upgrade.tga") and not ns.RewardChoice(),"bijou incertain")
+    assert(not hasMark(second,"disc-16.tga") and not hasMark(second,"qol-upgrade.tga"))
+    power["item:5"]=2
+    send("GET_ITEM_INFO_RECEIVED",5);tick()
+    assert(hasMark(bag,"qol-upgrade.tga") and ns.RewardChoice()==2 and hasMark(second,"disc-16.tga"))
+
+    -- Un classement incertain ne doit pas devenir un conseil de revente.
+    power["item:5"],power["item:6"]=nil,0
+    choices[2]="item:3"
+    send("GET_ITEM_INFO_RECEIVED",5);tick()
+    local _,delta=ns.Gear.IsUpgrade("item:6")
+    assert(delta==0,"gain apparent nul avant vérification des bijoux portés")
+    assert(not ns.RewardChoice() and not hasMark(second,"disc-16.tga"))
+    choices[1]="item:247846"
+    send("QUEST_COMPLETE");tick()
+    local sale,_,reason=ns.RewardChoice()
+    assert(sale==2 and reason=="prix de revente" and hasMark(second,"disc-16.tga"))
+
+    -- Même comparaison dans le sac combiné et sur la récompense, une pièce portée illisible.
+    ContainerFrameContainer=nil
+    ContainerFrameCombinedBags={EnumerateValidItems=container.EnumerateValidItems,
+        IsShown=container.IsShown,UpdateItems=function()end}
+    choices[2],power["item:6"]="item:6",8
+    local wornTypes={[5]="INVTYPE_CHEST",[11]="INVTYPE_FINGER",[12]="INVTYPE_FINGER",
+        [13]="INVTYPE_TRINKET",[14]="INVTYPE_TRINKET",[16]="INVTYPE_2HWEAPON",
+        [17]="INVTYPE_SHIELD",[18]="INVTYPE_RANGEDRIGHT"}
+    local function checkSlots(loc,slot,expected)
+        locations["item:5"],locations["item:6"]=wornTypes[slot],loc
+        worn={[slot]="item:5"}
+        send("GET_ITEM_INFO_RECEIVED",6);tick()
+        local label=loc.." / "..slot
+        assert(ns.Gear.IsUpgrade("item:6"),"gain brut attendu "..label)
+        assert(hasMark(bag,"qol-upgrade.tga")==expected,"sac "..label)
+        assert(ns.RewardChoice()==(expected and 2 or nil),"classement "..label)
+        assert(hasMark(second,"disc-16.tga")==expected and hasMark(second,"qol-upgrade.tga")==expected,label)
+    end
+    checkSlots("INVTYPE_FINGER",13,true)
+    checkSlots("INVTYPE_FINGER",11,false)
+    checkSlots("INVTYPE_FINGER",12,false)
+    checkSlots("INVTYPE_TRINKET",14,false)
+    checkSlots("INVTYPE_ROBE",5,false)
+    lvl=29
+    UnitClass=function()return "Guerrier","WARRIOR",1 end
+    ns.Gear.RefreshPlayer()
+    checkSlots("INVTYPE_WEAPON",16,false)
+    checkSlots("INVTYPE_WEAPON",17,false)
+    checkSlots("INVTYPE_2HWEAPON",16,false)
+    checkSlots("INVTYPE_2HWEAPON",17,false)
+    checkSlots("INVTYPE_WEAPONOFFHAND",16,false)
+    checkSlots("INVTYPE_SHIELD",16,false)
+    checkSlots("INVTYPE_HOLDABLE",17,false)
+    checkSlots("INVTYPE_WEAPONMAINHAND",17,true)
+    checkSlots("INVTYPE_WEAPONMAINHAND",16,false)
+    checkSlots("INVTYPE_RANGEDRIGHT",17,true)
+    checkSlots("INVTYPE_RANGEDRIGHT",18,false)
+
     send("QUEST_FINISHED");tick()
     assert(not hasMark(second,"disc-16.tga") and calls==0)
     print("CONSEILS OK")

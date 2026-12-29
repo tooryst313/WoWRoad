@@ -278,8 +278,8 @@ def verify(package, module, route_json, report_path):
             vm.execute((scenario + "()").encode())
         print(runtime.__name__, len(navigation), "scénarios de continuité du tracé réussis")
 
-    vm, ns = client(route=fixture)
-    vm.execute(b"testEquipment()")
+        vm, ns = client(route=fixture, runtime=runtime)
+        vm.execute(b"testEquipment()")
 
     restored, _ = client(route=fixture)
     restored.execute(b"""

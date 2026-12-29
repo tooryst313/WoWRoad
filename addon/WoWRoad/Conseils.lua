@@ -7,17 +7,23 @@ local arrows,dots=setmetatable({},{__mode="k"}),setmetatable({},{__mode="k"})
 local bagsHooked=setmetatable({},{__mode="k"})
 local rewardOpen,dirty,ready,elapsed,retries=false,false,false,0,0
 local equippedReady
+local hands=gear.SLOTS_OF[gear.EQUIP_LOC.INVTYPE_WEAPON]
 
-local function equipmentLoaded()
-    if equippedReady~=nil then return equippedReady end
-    equippedReady=true
-    for slot=1,18 do
-        if slot~=4 then
-            local link=gear.Client.InventoryLink(slot)
-            if link and not gear.GetItemInfo(link) then equippedReady=false;break end
+local function equipmentLoaded(link)
+    local info=gear.GetItemInfo(link)
+    if not info then return false end
+    local slots=gear.SLOTS_OF[info.inv]
+    -- Une arme à deux mains remplace les deux pièces. Une main gauche peut remplacer une arme à deux mains.
+    if info.inv==gear.EQUIP_LOC.INVTYPE_2HWEAPON or slots[1]==hands[2] then slots=hands end
+    equippedReady=equippedReady or {}
+    for _,slot in ipairs(slots) do
+        if equippedReady[slot]==nil then
+            local worn=gear.Client.InventoryLink(slot)
+            equippedReady[slot]=not worn or gear.GetItemInfo(worn)~=nil
         end
+        if not equippedReady[slot] then return false end
     end
-    return equippedReady
+    return true
 end
 
 local function marker(button,pool,shown)
@@ -42,9 +48,12 @@ local function marker(button,pool,shown)
 end
 
 local function reward()
-    if not equipmentLoaded() then return end
     local choices,complete=recommendations.ReadChoices(false)
     if not complete or #choices==0 then return end
+    -- Un seul gain incertain invalide le classement, y compris le repli sur la revente.
+    for _,choice in ipairs(choices) do
+        if choice.delta~=nil and not equipmentLoaded(choice.link) then return end
+    end
     local order,reason=recommendations.Rank(choices)
     local index=order[1]
     return index,choices[index].link,reason=="upgrade" and "amélioration" or "prix de revente",choices
@@ -87,11 +96,10 @@ local function drawBag(container)
     local painted=paintedBags[container] or {}
     paintedBags[container]=painted
     for button in pairs(painted) do marker(button,arrows,false);painted[button]=nil end
-    local known=equipmentLoaded()
     for _,button in container:EnumerateValidItems() do
         local bag,slot=S.read(button.GetBagID,button),S.read(button.GetID,button)
-        local link=known and bag and slot and gear.Client.BagLink(bag,slot)
-        local upgrade=link and (gear.IsUpgrade(link) or gear.FillsEmptySlot(link))
+        local link=bag and slot and gear.Client.BagLink(bag,slot)
+        local upgrade=link and equipmentLoaded(link) and (gear.IsUpgrade(link) or gear.FillsEmptySlot(link))
         marker(button,arrows,upgrade)
         if upgrade then painted[button]=true end
     end

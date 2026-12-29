@@ -12,13 +12,31 @@ Le validateur refuse les surfaces d’objectif dessinées. Le jeu gère ses prop
 
 ## Invariants de guidage
 
-WoWRoad 1.4.0 suit les groupes de WoWPex 1.6.2 dans l’ordre prévu. Le marqueur `X-Route-Expire-After-Group: 1` du TOC déclare la prise en charge de la borne facultative `expireWhen.afterGroup`. Les routes antérieures sans cette borne restent lisibles. Les choix locaux ne modifient ni la route ni ses dépendances. Les actions de jeu restent manuelles.
+WoWRoad suit les groupes de WoWPex dans l’ordre prévu. Le marqueur `X-Route-Expire-After-Group: 1` du TOC déclare la prise en charge de la borne facultative `expireWhen.afterGroup`. Les routes antérieures sans cette borne restent lisibles. Les choix locaux ne modifient ni la route ni ses dépendances. Les actions de jeu restent manuelles.
 
 ### Reprise et compatibilité
 
 La progression est propre au personnage et au couple `id/revision` de la route. Changer la version du lecteur ne change aucune de ces clés. La mise à jour conserve le fichier actif `WoWRoad/Route.lua` et les deux SavedVariables par personnage, `WoWRoadCharacter` et `WoWRoadCharacterReport`. La collecte du rapport fonctionne aussi sans route.
 
 La borne de groupe suit la position dans la liste des groupes. Dans une suite `g9`, `g10`, `g11`, une offre bornée à `g10` reste disponible pendant ce groupe puis expire en entrant dans `g11`. Les preuves de métier et les crédits de quête restent indépendants de cette échéance. Une offre écartée ne débloque aucune étape principale.
+
+### Nettoyage facultatif du journal au départ
+
+Le premier groupe peut proposer au joueur de retirer des quêtes de son journal. Il peut les conserver toutes et continuer. WoWRoad ne réalise aucun abandon. La simulation ne décompte aucune place libérée à ce titre.
+
+Ce groupe unique porte `id: "journal-cleanup"`, `journalCleanup: true`, `type: "camp"`, `name: "Nettoyage facultatif du journal"`, une chaîne `instruction` vide, `craft: []` et une liste `objectives` non vide. Chaque suggestion contient `id`, `kind: "abandon"`, `questId` et `label` (nom de la quête). Pour une collecte, `cleanupItems` énumère les identifiants distincts des objets à vérifier dans les sacs. Cette liste facultative contient au moins un entier positif. Un avancement ou une observation incertaine protège la collecte.
+
+Le contrat exclut les doublons, les repères, `requiredFree` et les dépendances sur les suggestions. Aucune prise immédiate n’est exigée. Les quêtes proposées ne doivent figurer dans aucun groupe suivant, y compris les offres, rendus facultatifs, métiers, récompenses, consignes et prérequis `preQuestSingle`, `preQuestGroup`, `parentQuest` et `availableStartingWith`. Une autre action principale doit subsister.
+
+La publication et la restauration exigent `## X-WoWRoad-Journal-Cleanup: 1` dans le TOC quand le préambule est présent. Les identifiants des groupes suivants et les échéances `afterGroup` sont conservés. L’éditeur et l’aperçu affichent leur rang dans la route complète.
+
+### Places libres au journal pour des prises immédiates
+
+Une route avec une étape de capacité `requiredFree` exige un lecteur déclarant `## X-WoWRoad-Abandon: 1` dans son TOC. Quand la route contient aussi un nettoyage facultatif, les deux marqueurs sont nécessaires. La publication et la restauration dans un lecteur incompatible s’arrêtent avant le remplacement de `Route.lua`.
+
+Le groupe `camp` est dédié au journal, sans repère, sans `instructionQuests`, sans offres facultatives ni activités métier. Ses objectifs comportent exactement `id`, `kind: "abandon"`, `questId`, `label` (nom de la quête) et `requiredFree`. Les identifiants de quête sont distincts et le même entier positif `requiredFree` indique le **total de places libres nécessaire**. Si deux places sont exigées et qu’une est déjà libre, une seule place supplémentaire suffit.
+
+Le groupe suivant commence par `requiredFree` prises `accept` distinctes. Elles ne peuvent pas concerner une quête proposée à l’abandon. Le lecteur déduit du besoin les prises déjà actives, prêtes ou rendues. Le joueur garde le choix dans le journal du jeu. Aucune ligne ne déclenche un abandon, ne valide un rendu ou ne sert de dépendance à une autre étape. Dans WoWPex, le groupe est présenté en lecture seule.
 
 ### Dans le secteur courant
 

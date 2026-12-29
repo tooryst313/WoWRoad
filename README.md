@@ -1,27 +1,51 @@
-# WoWRoad 1.4.0 pour WoW Forever
+# WoWRoad 1.5.0 pour WoW Forever
 
 WoWRoad guide le personnage le long d’une route produite par WoWPex. Le panneau affiche les quêtes et les métiers. La flèche et les cartes indiquent la destination. Toutes les actions de jeu restent manuelles. Le rapport du personnage est enregistré localement, même sans route.
 
 ## Rappels facultatifs
 
-Cette version accompagne WoWPex 1.6.2. Le TOC annonce la prise en charge de `expireWhen.afterGroup` avec `X-Route-Expire-After-Group: 1`. Les schémas restent `wowroad.route/1` et `wowroad.character-report/2`.
+WoWRoad 1.5.0 accompagne WoWPex 1.6.3. Le TOC annonce la prise en charge de `expireWhen.afterGroup` avec `X-Route-Expire-After-Group: 1`. Les schémas restent `wowroad.route/1` et `wowroad.character-report/2`.
 
 Le panneau principal rassemble les rappels de transport, de foyer et de service sous **Facultatif**, avec les offres de quête. Un clic gauche guide vers le repère disponible. Un clic droit retire le rappel ou écarte l’offre de quête sans la créditer. Ignorer ces lignes laisse le parcours se dérouler normalement. Quand une occasion expire, le guidage du détour associé s’arrête. Le panneau Craft conserve son suivi des métiers, y compris les collectes activées aux groupes précédents.
 
-Les anciennes routes restent lisibles. Seules les lignes assorties d’une [borne de progression](contract/README.md#expiration-des-activités-craft) suivent cette nouvelle règle.
+Les anciennes routes restent lisibles. Une [borne de progression](contract/README.md#expiration-des-activités-craft) s’applique uniquement aux lignes qui la déclarent.
 
 [Historique des versions](CHANGELOG.md) · [Invariants de guidage et de reprise](contract/README.md#invariants-de-guidage)
 
 Le dépôt contient des scénarios synthétiques et un exemple public. Les rapports du joueur restent locaux.
 
+## Journal de quêtes
+
+### Nettoyage facultatif au départ
+
+À la reprise d’un personnage, le premier groupe peut proposer des quêtes à abandonner manuellement. Vous pouvez les conserver toutes ou en retirer certaines, puis choisir **Continuer**. Ce choix est mémorisé pour le personnage et la révision de route, y compris après reconnexion ou rechargement de l’interface. Le lecteur vérifie les quêtes, leur progression et les collectes concernées avant d’afficher les propositions.
+
+Une route qui contient ce groupe exige le marqueur `X-WoWRoad-Journal-Cleanup: 1` du TOC.
+
+### Places nécessaires aux prochaines prises
+
+Quand une prise exige de la place, WoWRoad relit le journal du jeu et déduit des prises à venir les quêtes déjà acceptées ou rendues. Si la place suffit, le parcours continue tout de suite. Sinon, le panneau indique combien de places manquent et affiche uniquement les quêtes prévues par WoWPex qui restent actives et inachevées, dans la limite de ce nombre. Chaque ligne donne le nom et l’identifiant de la quête.
+
+Vérifiez la quête dans le journal du jeu avant de décider. **Un abandon fait perdre la progression de cette quête.** Vous pouvez aussi libérer de la place par un rendu. WoWRoad ne réalise aucune action de jeu. Les lignes ne sont pas cliquables et la commande `/wowroad ignorer confirmer` ne franchit pas cette étape. Le lecteur vérifie à nouveau les places disponibles après chaque changement et ne comptabilise aucun rendu pour une quête disparue.
+
+Si le journal est incertain ou si les quêtes prévues ne suffisent plus, le guidage s’arrête sans demander d’abandon. Vérifiez le journal et, si nécessaire, actualisez le rapport pour reprendre depuis l’état réel dans WoWPex.
+
+Le marqueur `X-WoWRoad-Abandon: 1` du TOC identifie les lecteurs compatibles avec ces groupes. Une route qui en contient exige ce marqueur. Les anciennes routes conservent leur fonctionnement.
+
+## Conseils d’équipement
+
+Une flèche verte signale les améliorations dans les sacs et parmi les récompenses au choix. Au rendu, le point doré indique le meilleur gain d’équipement ou, en l’absence d’amélioration, la meilleure valeur de revente de la pile. Avec le guidage actif, `/wowroad équipement` rappelle le choix conseillé.
+
+Une pièce portée sans caractéristiques exploitables suspend uniquement les comparaisons qui en dépendent. Si l’un des choix reste incertain, WoWRoad attend avant de recommander une récompense.
+
 ## Installer ou mettre à jour
 
-Le paquet `WoWRoad-1.4.0.zip` contient quatre dossiers qui forment un seul addon. Les modules de navigation se chargent à la demande. Le fichier `.sha256` permet de vérifier l’intégrité du ZIP avant extraction.
+Le paquet `WoWRoad-1.5.0.zip` contient quatre dossiers qui forment un seul addon. Les modules de navigation se chargent à la demande. Le fichier `.sha256` permet de vérifier l’intégrité du ZIP avant extraction.
 
 1. Fermez WoW et WoWPex et extrayez le ZIP dans un dossier temporaire.
 2. Pour conserver la route active lors d’une mise à jour, **excluez le fichier `WoWRoad/Route.lua` du ZIP** lors de la copie. Le paquet contient une route vide. Conservez les SavedVariables de vos personnages.
 3. Fusionnez `WoWRoad`, `WoWRoad_Nav`, `WoWRoad_Nav_EK` et `WoWRoad_Nav_Kalimdor` avec leurs dossiers respectifs dans `_forever_/Interface/AddOns`. Conservez les fichiers locaux absents du paquet.
-4. Vérifiez la version `1.4.0` dans `WoWRoad/WoWRoad.toc`. Lors d’une mise à jour, vérifiez que l’empreinte de la route existante reste inchangée.
+4. Vérifiez la version `1.5.0` dans `WoWRoad/WoWRoad.toc`. Lors d’une mise à jour, vérifiez que l’empreinte de la route existante reste inchangée.
 
 Le lecteur fonctionne de manière autonome. Une route au [format documenté](contract/README.md) permet le guidage. La collecte fonctionne aussi sans route active.
 
@@ -46,8 +70,9 @@ Le [script de construction](tools/package.py) lit la révision Git courante de W
 Depuis la racine du dépôt, ces commandes supposent Python 3.11 ou 3.12, Git, un dépôt Polestar voisin contenant la révision indiquée et Lupa 2.8 avec LuaJIT et Lua 5.1. Le fichier ZIP de sortie doit être absent.
 
 ```powershell
-py -3 -B -X utf8 tools/package.py --polestar ..\Polestar --empty --out dist/WoWRoad-1.4.0.zip
-py -3 -B -X utf8 tests/verify_j53.py --zip dist/WoWRoad-1.4.0.zip
+py -3 -B -X utf8 tools/package.py --polestar ..\Polestar --empty --out dist/WoWRoad-1.5.0.zip
+py -3 -B -X utf8 -m unittest discover -s tests
+py -3 -B -X utf8 tests/verify_j53.py --zip dist/WoWRoad-1.5.0.zip
 ```
 
 Le [banc du lecteur](tests/verify_j53.py) vérifie le contrat, le chargement des modules, le suivi des objectifs, les rapports et la navigation. L’option `--route` ajoute le rejeu hors jeu d’un export JSON. Le [banc général](tests/verify.py) peut aussi produire un rapport synthétique avec `--report-out`. Ces contrôles utilisent un client simulé.

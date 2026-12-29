@@ -8,8 +8,8 @@ import sys
 from zipfile import ZipFile
 
 sys.dont_write_bytecode = True
-from verify import ROOT, scripts, verify
-from route import render, validate
+from verify import ROOT, report_to_lua, scripts, verify
+from route import lua, render, validate
 
 
 def row(key, kind="manual", point=None, **extra):
@@ -132,6 +132,40 @@ def craft_chain():
     return sample
 
 
+def journal_fixture():
+    sample = fixture()
+    sample["groups"] = [
+        dict(id="check", type="camp", name="Journal", instruction="", craft=[],
+             objectives=[row("q" + str(q), "abandon", questId=q, requiredFree=2)
+                         for q in (501, 502, 503)]),
+        dict(id="next", type="camp", name="Après", instruction="", craft=[],
+             objectives=[row("prendre", "accept", questId=601, minLevel=1),
+                         row("suite", "accept", questId=602, minLevel=1)]),
+    ]
+    return sample
+
+
+def cleanup_fixture():
+    sample = journal_fixture()
+    sample["groups"][:0] = [
+        dict(id="journal-cleanup", journalCleanup=True, type="camp",
+             name="Nettoyage facultatif du journal", instruction="", craft=[], objectives=[
+                dict(id="chasse", kind="abandon", label="Les geôliers", questId=201),
+                dict(id="collecte", kind="abandon", label="Les plumes", questId=202, cleanupItems=[101, 102])]),
+        dict(id="camp", type="camp", name="Retour", instruction="", craft=[],
+             objectives=[row("rendre", "turnin", questId=701)]),
+    ]
+    return sample
+
+
+def journey_fixture():
+    journey = journal_fixture()
+    destination = fixture()["groups"][0]["objectives"][0]["point"]
+    journey["groups"].insert(0, dict(id="arriver", type="travel", name="Rejoindre le camp", instruction="",
+        objectives=[row("go", "arrive", destination)], craft=[]))
+    return journey
+
+
 def invalid_cases(sample):
     changes = [
         (2,"objectives",0,dict(contour=[[42,70],[45,72],[46,70]])),
@@ -183,12 +217,15 @@ def invalid_cases(sample):
 
 
 SECTOR_CASES = ("choix", "combat-choix", "mixte")
+JOURNAL_CASES = ("suffisant", "minimum", "prudence", "incertain", "rendu", "anticipation", "historique")
+CLEANUP_CASES = ("partiel", "sans-cible", "collecte", "incertain", "protections", "capacite")
+CLEANUP_SESSIONS = ("conserver", "recharger", "reconnecter")
 REPORT_CASES = ("xp", "sortie_etat", "sortie_metiers", "sortie_quetes", "recettes_session", "rapport_session")
 READER_CASES = ("continuité", "sacs", "quêtes", "compteurs", "vie", "sortie",
                 "zéros", "reconnexion", "journal", "réserve")
 
 
-def simulate(package, runtime, route, case):
+def simulate(package, runtime, route, case, saved=None):
     """Chaque scénario démarre avec un journal et des observations indépendants."""
     vm = runtime.LuaRuntime(encoding=None)
     ns = vm.table()
@@ -202,6 +239,8 @@ def simulate(package, runtime, route, case):
         assert vm.globals()[b"calls"] == 0, case
         return
     vm.execute(client + b"\nJ53widgets=widgets;J53jobs=destinations;J53window=windowWidgets\n", ns)
+    if saved is not None:
+        vm.execute(saved, name="SavedVariables-synthetiques")
     if case in REPORT_CASES:
         # La collecte doit aussi fonctionner sans route ni interface de guidage.
         modules = ("WoWRoad/Observations.lua", "WoWRoad/ReportContext.lua", "WoWRoad/Report.lua")
@@ -210,11 +249,40 @@ def simulate(package, runtime, route, case):
     for name in modules:
         source = render(route) if name == "WoWRoad/Route.lua" else package.read(name)
         vm.execute(source, b"WoWRoad", ns, name=name)
-    if case in REPORT_CASES:
+    if case.startswith("nettoyage-"):
+        vm.execute((ROOT / "tests/nettoyage.lua").read_bytes(), ns,
+                   case.removeprefix("nettoyage-").encode(), name="nettoyage.lua")
+    elif case in REPORT_CASES:
         vm.execute((ROOT / "tests" / (case + ".lua")).read_bytes(), ns, name=case + ".lua")
+    elif case in JOURNAL_CASES or case == "trajet-journal":
+        vm.execute((ROOT / "tests/abandon.lua").read_bytes(), ns, case.encode(), name="abandon.lua")
     else:
         vm.execute((ROOT / "tests/j53.lua").read_bytes(), ns, case.encode(), name="j53.lua")
     assert vm.globals()[b"calls"] == 0, f"Commande de jeu détectée pendant {case}"
+    if case in ("nettoyage-conserver", "nettoyage-recharger"):
+        # Aucune table ni fermeture Lua ne traverse les sessions. Le client
+        # suivant ne reçoit que le texte sérialisé des deux SavedVariables.
+        return "".join(f"{key} = {lua(report_to_lua(vm.globals()[key.encode()], runtime.lua_type))}\n"
+                       for key in ("WoWRoadCharacter", "WoWRoadCharacterReport")).encode()
+
+
+def verify_cleanup(package, runtime):
+    assert b"## X-WoWRoad-Journal-Cleanup: 1" in package.read("WoWRoad/WoWRoad.toc").splitlines()
+    route = cleanup_fixture()
+    for case in CLEANUP_CASES:
+        simulate(package, runtime, route, "nettoyage-" + case)
+    saved = None
+    for case in CLEANUP_SESSIONS:
+        saved = simulate(package, runtime, route, "nettoyage-" + case, saved)
+    return len(CLEANUP_CASES) + len(CLEANUP_SESSIONS)
+
+
+def verify_journal(package, runtime):
+    cleanup = verify_cleanup(package, runtime)
+    for case in JOURNAL_CASES:
+        simulate(package, runtime, journal_fixture(), case)
+    simulate(package, runtime, journey_fixture(), "trajet-journal")
+    return cleanup, len(JOURNAL_CASES) + 1
 
 
 def main():
@@ -223,10 +291,19 @@ def main():
     parser.add_argument("--lupa-path", type=Path, help="Dossier contenant Lupa si nécessaire.")
     parser.add_argument("--route", type=Path, help="Rejouer aussi une route JSON fournie en option.")
     parser.add_argument("--fast", action="store_true", help="Omettre les contrôles généraux du paquet.")
+    parser.add_argument("--cleanup-only", action="store_true", help="Tester uniquement le nettoyage et la capacité du journal.")
     args = parser.parse_args()
     if args.lupa_path:
         sys.path.insert(0, str(args.lupa_path))
     from lupa import luajit21, lua51
+
+    if args.cleanup_only:
+        with ZipFile(args.zip) as package:
+            for runtime in (luajit21, lua51):
+                cleanup, capacity = verify_journal(package, runtime)
+                print(runtime.__name__, cleanup, "cas de nettoyage et de reprise,", capacity,
+                      "cas de capacité réussis, aucune commande de jeu")
+        return
 
     sample = fixture()
     validate(sample)
@@ -261,7 +338,7 @@ def main():
         if not args.fast:
             print("Contrôles généraux", verify(package, luajit21, None, None))
         for runtime in (luajit21, lua51):
-            count = 0
+            count = sum(verify_journal(package, runtime))
             for fixture_route, scenarios in cases:
                 for case in scenarios:
                     simulate(package, runtime, fixture_route, case)

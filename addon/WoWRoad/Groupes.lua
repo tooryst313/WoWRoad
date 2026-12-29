@@ -13,6 +13,11 @@ local function pickup(o)
         and type(o.quantity)=="number" and o.quantity>0 and o.quantity%1==0
 end
 local byId,questTitles,craftRows,groupIndex = {},{},{},{}
+local followingTakes={}
+local cleanup=route.groups[1]
+if not (cleanup and cleanup.type=="camp" and cleanup.id=="journal-cleanup" and cleanup.journalCleanup==true) then
+    cleanup=nil
+end
 S.craftGroup={}
 for index, g in ipairs(route.groups) do
     groupIndex[g.id]=index
@@ -23,6 +28,11 @@ for index, g in ipairs(route.groups) do
     for _, list in ipairs({g.objectives, g.craft, g.optionalAccepts or {},g.optionalTurnins or {}}) do
         for _, o in ipairs(list) do
             byId[o.id] = o
+            if o.kind=="abandon" then
+                S.journalChanges=S.journalChanges or {}
+                local following=g~=cleanup and route.groups[index+1]
+                followingTakes[o]=following and following.objectives
+            end
             if pickup(o) then
                 pickups[#pickups+1]=o
                 hasPickup[o.questId]=true
@@ -191,7 +201,7 @@ local function acquired(o,obs,q)
 end
 
 function S.CanConfirm(o,done,optional)
-    if done or optional then return false end
+    if done or optional or o.kind=="abandon" then return false end
     if o.kind=="manual" and not o.watch then return true end
     if o.watch then return done==nil end
     if hasPickup[o.questId] and (o.kind=="accept" or o.kind=="turnin") then
@@ -205,9 +215,98 @@ function S.CanConfirm(o,done,optional)
     return done==nil
 end
 
+-- L'étape porte sur le nombre de places, jamais sur une preuve
+-- d'abandon individuel. Ne pas mémoriser les recommandations.
+local function missingPlaces(o,obs)
+    if not obs.journalVerified then return end
+    local takes=followingTakes[o]
+    local need=o.requiredFree
+    if not takes or type(need)~="number" or need<1 or need%1~=0 or need>#takes then return end
+    local certain=true
+    -- Une prise anticipée occupe déjà sa place, même si la quête est prête.
+    -- Un rendu enregistré n'exige plus de prise, y compris après reconnexion.
+    for i=1,o.requiredFree do
+        local take=takes[i]
+        if take.kind~="accept" then return end
+        local id=take.questId
+        local q=obs.quests[id]
+        if obs.active[id] or S.state.history[id] or (q and q.turned) then
+            need=need-1
+        elseif not q or q.active~=false or q.turned~=false then
+            certain=false
+        end
+    end
+    if need<=obs.journalFree then return 0 end
+    if certain then return need-obs.journalFree end
+end
+
+local function activeUnready(id,obs)
+    local q=obs.quests[id]
+    return obs.active[id] and q and q.active and q.ready==false and q.turned==false
+        and not q.objectivesPartial and not S.state.history[id]
+end
+
+local function unfinished(id,obs)
+    -- L'état « prête » peut suivre les compteurs d'une mise à jour.
+    -- Ne pas proposer une chasse dont toutes les lignes sont finies.
+    for _,line in ipairs(obs.quests[id].rows or {}) do
+        if line.finished==false and not (line.need and line.count and line.count>=line.need) then
+            return S.read(C_QuestLog and C_QuestLog.IsOnQuest,id)==true
+        end
+    end
+    return false
+end
+
+-- Une collecte commencée ou invérifiable est protégée, même si les
+-- compteurs du journal et le contenu du sac se mettent à jour séparément.
+local function cleanupProgress(o,obs)
+    for _,line in ipairs(obs.quests[o.questId].rows) do
+        if not line.count or not line.need or line.finished~=(line.count>=line.need) then return false end
+        if o.cleanupItems and line.count~=0 then return false end
+    end
+    for _,id in ipairs(o.cleanupItems or {}) do
+        if obs.items[id]~=0 then return false end
+    end
+    return true
+end
+
+local function cleanupAdvice(obs)
+    if not obs.journalVerified then
+        return {cleanup=true,message="Journal incertain. N’abandonne rien. Tu peux continuer."}
+    end
+    local rows={}
+    for _,o in ipairs(cleanup.objectives) do
+        if activeUnready(o.questId,obs) and unfinished(o.questId,obs) and cleanupProgress(o,obs) then
+            rows[#rows+1]=o
+        end
+    end
+    if #rows>0 then return {cleanup=true,rows=rows} end
+end
+
+local function journalAdvice(group,obs)
+    local missing=missingPlaces(group.objectives[1],obs)
+    if missing==0 then return end
+    if not missing then
+        return {message="Lecture du journal incertaine. N’abandonne aucune quête."}
+    end
+    local planned={}
+    for _,o in ipairs(group.objectives) do
+        local id=o.questId
+        if activeUnready(id,obs) then
+            if not unfinished(id,obs) then
+                return {message="État des quêtes à vérifier. N’abandonne aucune quête."}
+            end
+            planned[#planned+1]=o
+            if #planned==missing then return {rows=planned} end
+        end
+    end
+    return {message="Quêtes prévues insuffisantes ou incertaines. N’abandonne rien. Actualise le rapport."}
+end
+
 function S.Evaluate(o, obs)
     local done, count, need, note
     local q = (obs.quests or {})[o.questId]
+    if o.kind=="abandon" then return missingPlaces(o,obs)==0 end
     if o.expireWhen and S.state.expired[o.id] then return nil,nil,nil,"expirée" end
     if S.state.manual[o.id] then return true,nil,nil,"confirmé" end
     if S.state.acquired[o.id] then
@@ -404,7 +503,7 @@ local function coveredTravel(index,obs)
     local nextGroup=route.groups[index+1]
     if not nextGroup or #nextGroup.objectives==0 then return false end
     for _,o in ipairs(nextGroup.objectives) do
-        if not o.questId or not S.Evaluate(o,obs) then return false end
+        if o.kind=="abandon" or not o.questId or not S.Evaluate(o,obs) then return false end
     end
     return true
 end
@@ -427,6 +526,7 @@ function S.Refresh(obs)
     S.obs=S.dead and S.obs or obs
     S.rows={}
     S.opportunities={}
+    S.journalAdvice=nil
     if S.dead then
         S.localOffers={}
         -- Au rechargement en fantôme, relire les activités en attente sans
@@ -439,8 +539,17 @@ function S.Refresh(obs)
         end
         return route.groups[st.cursor]
     end
-    while route.groups[st.cursor] do
+    if cleanup and st.cursor==1 then
+        S.journalAdvice=cleanupAdvice(obs)
+        if not S.journalAdvice then S.Skip() end
+    end
+    while not S.journalAdvice and route.groups[st.cursor] do
         local g=route.groups[st.cursor]
+        local first=g.objectives[1]
+        if first and first.kind=="abandon" then
+            S.journalAdvice=journalAdvice(g,obs)
+            if S.journalAdvice then break end
+        end
         observePickups(obs,g)
         local complete=true
         for _,o in ipairs(g.objectives) do
@@ -461,9 +570,9 @@ function S.Refresh(obs)
     end
     local current=route.groups[st.cursor]
     local previous=route.groups[st.cursor-1]
-    S.watchOffers=(current and current.optionalAccepts) or (previous and previous.optionalAccepts)
+    S.watchOffers=not S.journalAdvice and ((current and current.optionalAccepts) or (previous and previous.optionalAccepts))
     trackCraft(current,obs)
-    S.localOffers=localOffers(st.cursor,obs.position)
+    S.localOffers=S.journalAdvice and {} or localOffers(st.cursor,obs.position)
     for _,o in ipairs(S.localOffers) do
         local q=obs.quests[o.questId]
         local unlocked
@@ -521,6 +630,8 @@ function S.Skip()
     if S.dead then return end
     local st=S.state
     local g=route.groups[st.cursor]
+    if g and g.objectives[1] and g.objectives[1].kind=="abandon" and g~=cleanup then return end
+    if g and g==cleanup and st.detour then S.Detour(nil) end
     if g and not st.detour then
         st.groups[g.id]="skipped"; st.cursor=st.cursor+1; st.selected,st.pinned=nil,nil
         S.Record("ignoré",g.id)
