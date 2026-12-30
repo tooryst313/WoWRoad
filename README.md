@@ -1,18 +1,33 @@
-# WoWRoad 1.5.0 pour WoW Forever
+# WoWRoad 1.5.2 pour WoW Forever
 
 WoWRoad guide le personnage le long d’une route produite par WoWPex. Le panneau affiche les quêtes et les métiers. La flèche et les cartes indiquent la destination. Toutes les actions de jeu restent manuelles. Le rapport du personnage est enregistré localement, même sans route.
 
+WoWRoad affiche en violet les quêtes de classe signalées par WoWPex dans le panneau de guidage et les infobulles de la carte. Les actions ordinaires d’un groupe mixte conservent leur couleur. Sur les anciennes routes dépourvues du marqueur, l’affichage est inchangé.
+
 ## Rappels facultatifs
 
-WoWRoad 1.5.0 accompagne WoWPex 1.6.3. Le TOC annonce la prise en charge de `expireWhen.afterGroup` avec `X-Route-Expire-After-Group: 1`. Les schémas restent `wowroad.route/1` et `wowroad.character-report/2`.
+WoWRoad 1.5.2 accompagne WoWPex 1.7.0. Le TOC annonce la prise en charge de `expireWhen.afterGroup` avec `X-Route-Expire-After-Group: 1`. Les schémas restent `wowroad.route/1` et `wowroad.character-report/2`.
 
 Le panneau principal rassemble les rappels de transport, de foyer et de service sous **Facultatif**, avec les offres de quête. Un clic gauche guide vers le repère disponible. Un clic droit retire le rappel ou écarte l’offre de quête sans la créditer. Ignorer ces lignes laisse le parcours se dérouler normalement. Quand une occasion expire, le guidage du détour associé s’arrête. Le panneau Craft conserve son suivi des métiers, y compris les collectes activées aux groupes précédents.
 
-Les anciennes routes restent lisibles. Une [borne de progression](contract/README.md#expiration-des-activités-craft) s’applique uniquement aux lignes qui la déclarent.
+Les anciennes routes restent lisibles et conservent leurs rappels manuels. Une [borne de progression](contract/README.md#expiration-des-activités-craft) s’applique uniquement aux lignes qui la déclarent.
 
 [Historique des versions](CHANGELOG.md) · [Invariants de guidage et de reprise](contract/README.md#invariants-de-guidage)
 
 Le dépôt contient des scénarios synthétiques et un exemple public. Les rapports du joueur restent locaux.
+
+## Pierre de foyer et maîtres de vol
+
+Les [actions de transport](contract/README.md#transports-facultatifs) des nouvelles routes exigent le marqueur `X-WoWRoad-Transports: 1`. Le lecteur adapte les propositions au personnage sans changer le parcours. La vente, la réparation, l’apprentissage et les traversées en bateau ou en zeppelin conservent leur fonctionnement.
+
+- **Lier la pierre.** Dans un camp de quêtes, un clic gauche sur la proposition indique l’aubergiste. Parlez-lui et choisissez la liaison dans le jeu. WoWRoad vérifie le changement de foyer. Vous pouvez changer à nouveau de foyer dans un autre camp. Si la liaison est déjà connue pour ce lieu, la ligne reste masquée.
+- **Revenir au foyer.** Pour un retour prévu, WoWRoad vérifie le foyer actuel, la présence de la pierre et sa recharge. Si vous acceptez, utilisez la pierre dans vos sacs ou sur votre barre d’action. La ligne ne lance aucun sort. Si la pierre redevient disponible pendant le trajet, le lecteur peut la proposer à nouveau.
+- **Découvrir une station.** À la première visite, suivez le repère du maître et ouvrez sa carte de vol. WoWRoad mémorise la station de départ et les stations que le jeu indique comme accessibles. Se tenir près du maître ne confirme aucune découverte.
+- **Prendre un vol.** Entre deux stations connues, le repère vise le maître de départ. La mention « à vérifier chez le maître » indique que la desserte ou le tarif doit être confirmé, y compris pour une correspondance. Ouvrez la carte de vol. WoWRoad vérifie que la destination est accessible et que vous avez de quoi payer le billet. Sélectionnez vous-même le vol. Le guidage reprend après l’atterrissage.
+
+Un vol peut aussi rapprocher du quai ou d’une entrée de donjon. Après l’atterrissage, le guidage reprend vers le repère prévu. Le survol du repère ne valide pas l’arrivée. Pour une traversée, le vol suivant peut apparaître une fois le personnage débarqué sur l’autre continent.
+
+Un clic droit sur une proposition de transport enregistre un refus. **Reprendre** met fin au détour. Une action indisponible laisse le guidage terrestre en place. Le [rapport du personnage](contract/README.md#état-des-transports-au-relevé) distingue notamment une action effectuée, une proposition écartée, une indisponibilité et un vol interrompu. Aucune de ces lignes ne bloque la progression des quêtes.
 
 ## Journal de quêtes
 
@@ -40,12 +55,12 @@ Une pièce portée sans caractéristiques exploitables suspend uniquement les co
 
 ## Installer ou mettre à jour
 
-Le paquet `WoWRoad-1.5.0.zip` contient quatre dossiers qui forment un seul addon. Les modules de navigation se chargent à la demande. Le fichier `.sha256` permet de vérifier l’intégrité du ZIP avant extraction.
+Le paquet `WoWRoad-1.5.2.zip` contient quatre dossiers qui forment un seul addon. Les modules de navigation se chargent à la demande. Le fichier `.sha256` permet de vérifier l’intégrité du ZIP avant extraction.
 
 1. Fermez WoW et WoWPex et extrayez le ZIP dans un dossier temporaire.
 2. Pour conserver la route active lors d’une mise à jour, **excluez le fichier `WoWRoad/Route.lua` du ZIP** lors de la copie. Le paquet contient une route vide. Conservez les SavedVariables de vos personnages.
 3. Fusionnez `WoWRoad`, `WoWRoad_Nav`, `WoWRoad_Nav_EK` et `WoWRoad_Nav_Kalimdor` avec leurs dossiers respectifs dans `_forever_/Interface/AddOns`. Conservez les fichiers locaux absents du paquet.
-4. Vérifiez la version `1.5.0` dans `WoWRoad/WoWRoad.toc`. Lors d’une mise à jour, vérifiez que l’empreinte de la route existante reste inchangée.
+4. Vérifiez la version `1.5.2` dans `WoWRoad/WoWRoad.toc`. Lors d’une mise à jour, vérifiez que l’empreinte de la route existante reste inchangée.
 
 Le lecteur fonctionne de manière autonome. Une route au [format documenté](contract/README.md) permet le guidage. La collecte fonctionne aussi sans route active.
 
@@ -67,14 +82,16 @@ Utilisez `/wowroad etat` et `/wowroad zone` pour contrôler le groupe, la destin
 
 Le [script de construction](tools/package.py) lit la révision Git courante de WoWRoad et la révision Polestar épinglée dans la [notice](NOTICE.md). Les modifications locales absentes de la révision sont exclues. Pour créer un paquet sans parcours, utilisez `--empty`. Sans cette option, le script embarque l’exemple public ou la route passée avec `--route`. Réservez ce dernier cas à vos essais privés.
 
-Depuis la racine du dépôt, ces commandes supposent Python 3.11 ou 3.12, Git, un dépôt Polestar voisin contenant la révision indiquée et Lupa 2.8 avec LuaJIT et Lua 5.1. Le fichier ZIP de sortie doit être absent.
+Depuis la racine du dépôt, ces commandes utilisent Python 3.12, Git, un dépôt Polestar voisin contenant la révision indiquée et Lupa 2.8 avec LuaJIT et Lua 5.1. Le fichier ZIP de sortie doit être absent. Avec Python 3.11, remplacez `-3.12` par `-3.11`.
 
 ```powershell
-py -3 -B -X utf8 tools/package.py --polestar ..\Polestar --empty --out dist/WoWRoad-1.5.0.zip
-py -3 -B -X utf8 -m unittest discover -s tests
-py -3 -B -X utf8 tests/verify_j53.py --zip dist/WoWRoad-1.5.0.zip
+py -3.12 -B -X utf8 tools/package.py --polestar ..\Polestar --empty --out dist/WoWRoad-1.5.2.zip
+py -3.12 -B -X utf8 -m unittest discover -s tests
+py -3.12 -B -X utf8 tests/verify_j53.py --zip dist/WoWRoad-1.5.2.zip
 ```
 
 Le [banc du lecteur](tests/verify_j53.py) vérifie le contrat, le chargement des modules, le suivi des objectifs, les rapports et la navigation. L’option `--route` ajoute le rejeu hors jeu d’un export JSON. Le [banc général](tests/verify.py) peut aussi produire un rapport synthétique avec `--report-out`. Ces contrôles utilisent un client simulé.
+
+Les [scénarios de transport](tests/transports.lua) vérifient les changements de foyer, la recharge, les découvertes, le coût des vols, les correspondances, l’atterrissage et les interruptions. Ils contrôlent aussi les refus, la reprise à pied et les résultats enregistrés dans le rapport.
 
 [Contrat des formats](contract/README.md) · [Sources et crédits](NOTICE.md) · [Licence](LICENSE)

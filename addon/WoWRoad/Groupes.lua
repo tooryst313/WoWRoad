@@ -43,7 +43,13 @@ for index, g in ipairs(route.groups) do
         end
     end
 end
-S.byId,S.questTitles = byId,questTitles
+S.byId,S.questTitles,S.groupIndex = byId,questTitles,groupIndex
+
+-- Le panneau et les infobulles gardent les libellés natifs du journal.
+function S.QuestLabel(o,text)
+    if o.classQuest==true then return "|cffc899ff"..text.."|r" end
+    return text
+end
 
 function S.BookEligible(obs,skill,cap,minLevel)
     if not obs.level or obs.level<minLevel then return false,"niveau "..minLevel.." requis" end
@@ -76,6 +82,7 @@ function S.Restart()
     st.cursor,st.selected,st.detour,st.pinned=1,nil,nil,nil
     st.groups,st.manual,st.pending,st.products={},{},{},{}
     st.collected,st.acquired,st.expired,S.baselines={},{},{},{}
+    st.transport,st.riding=nil,nil
     S.ResetWaypoints()
     S.Record("reprise",1)
 end
@@ -338,7 +345,8 @@ function S.Evaluate(o, obs)
         end
     elseif o.kind=="level" then count,need=obs.level,o.quantity
     elseif o.kind=="arrive" then
-        done=S.Arrived and S.Arrived(o.point,obs.position)
+        -- Survoler le quai ou l'entrée ne termine pas l'approche à pied.
+        done=S.Arrived and S.Arrived(o.point,obs.position) and not S.read(UnitOnTaxi,"player")
     elseif o.kind=="skill" then count,need=obs.skills[o.skill],o.quantity
     elseif o.kind=="book" then
         count,need=obs.items[o.item],1
@@ -562,7 +570,7 @@ function S.Refresh(obs)
             if not done or (locked and pickup(o)) then complete=false end
         end
         if not complete and not coveredTravel(st.cursor,obs) then break end
-        if st.detour then S.Detour(nil) end
+        if st.detour and not st.detour.transport then S.Detour(nil) end
         st.groups[g.id]="done"
         st.cursor=st.cursor+1
         st.selected,st.pinned=nil,nil
@@ -583,6 +591,7 @@ function S.Refresh(obs)
         end
         if unlocked and not st.expired[o.id] and not S.Evaluate(o,obs) then showOffer(o) end
     end
+    if S.RefreshTransports then S.RefreshTransports(obs) end
     local function usable(o)
         if not o or not S.Destination(o) then return false end
         local row=S.rows[o.id]

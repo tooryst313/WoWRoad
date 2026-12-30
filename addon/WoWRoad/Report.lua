@@ -1,17 +1,10 @@
 local _, S = ...
 local read, safe = S.read, S.readable
+local integer, nonBlank = S.ReportInteger, S.ReportText
 local turnIns,sessionGuid,completeHistory = {},nil,nil
 local sessionXP,session=nil,{changed={}}
 local function resetSession(guid)
     turnIns,completeHistory,sessionGuid,sessionXP,session={},nil,guid,nil,{changed={}}
-end
-
-local function integer(value, minimum)
-    return type(value)=="number" and value>=minimum and value%1==0 and value or nil
-end
-
-local function nonBlank(value)
-    if type(value)=="string" and value:find("%S") then return value end
 end
 
 local function section(at, status, data, reason)
@@ -650,8 +643,14 @@ function S.CaptureCharacter(final,event)
     S.CollectContext(sections,old,at,event,section,session,preserve,closing,invalidXP,noPlayer)
     if S.state and S.route then
         local group=S.route.groups[S.state.cursor]
+        local transports
+        if S.state.transport and next(S.state.transport) then
+            transports={}
+            for id,status in pairs(S.state.transport) do transports[id]=status end
+        end
         sections.wowroad=section(at,"ok",{routeId=S.route.id,revision=S.route.revision,
-            group=group and group.id,navDiagnostic=S.navDiagnostic})
+            group=group and group.id,navDiagnostic=S.navDiagnostic,
+            transports=transports})
     end
     WoWRoadCharacterReport={
         schema="wowroad.character-report/2",
@@ -722,9 +721,12 @@ local ready,dirty,delay,leaving=false,false,0,false
 observer:SetScript("OnEvent",function(_,event,id,questId)
     if event=="PLAYER_LOGIN" then
         ready,leaving,dirty,delay=true,false,false,0
+        S.taxiOpen,S.taxiView=false,nil
         resetSession(nil)
         S.CaptureCharacter(false,event)
     elseif ready then
+        if event=="TAXIMAP_OPENED" then S.taxiOpen,S.taxiView=true,nil
+        elseif event=="TAXIMAP_CLOSED" or event=="PLAYER_LEAVING_WORLD" then S.taxiOpen=false end
         if event=="PLAYER_LOGOUT" then
             ready,dirty,delay=false,false,0
             S.CaptureCharacter(true)
@@ -770,7 +772,8 @@ observer:SetScript("OnEvent",function(_,event,id,questId)
             if key=="bags" and completeHistory then completeHistory.activeSnapshot=nil end
             if leaving then return end
         else observeChange(event,id) end
-        if event=="PLAYER_ENTERING_WORLD" or event=="TAXIMAP_OPENED" or event=="TRADE_SKILL_LIST_UPDATE" or event=="TRADE_SKILL_SHOW" then
+        if event=="PLAYER_ENTERING_WORLD" or event=="TAXIMAP_OPENED" or event=="TAXI_NODE_STATUS_CHANGED"
+            or event=="TRADE_SKILL_LIST_UPDATE" or event=="TRADE_SKILL_SHOW" then
             S.CaptureCharacter(false,event)
         end
         dirty=true
@@ -786,6 +789,6 @@ for _,event in ipairs({"PLAYER_LOGIN","PLAYER_ENTERING_WORLD","PLAYER_LEAVING_WO
     "QUEST_TURNED_IN","QUEST_ACCEPTED","QUEST_REMOVED","QUEST_LOG_UPDATE","PLAYER_XP_UPDATE","PLAYER_LEVEL_UP","PLAYER_STARTED_MOVING","PLAYER_STOPPED_MOVING",
     "ZONE_CHANGED_NEW_AREA","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED",
     "PLAYER_TALENT_UPDATE","TRAIT_CONFIG_UPDATED","ACTIVE_PLAYER_SPECIALIZATION_CHANGED","UNIT_PET",
-    "TAXIMAP_OPENED","HEARTHSTONE_BOUND","TRADE_SKILL_SHOW","SPELLS_CHANGED","PLAYER_EQUIPMENT_CHANGED","PLAYER_MONEY","TRADE_SKILL_LIST_UPDATE"}) do
+    "TAXIMAP_OPENED","TAXIMAP_CLOSED","TAXI_NODE_STATUS_CHANGED","HEARTHSTONE_BOUND","TRADE_SKILL_SHOW","SPELLS_CHANGED","PLAYER_EQUIPMENT_CHANGED","PLAYER_MONEY","TRADE_SKILL_LIST_UPDATE"}) do
     if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid(event) then observer:RegisterEvent(event) end
 end

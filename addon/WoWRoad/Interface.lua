@@ -116,7 +116,7 @@ local function heading(o)
     local status=S.rows[o.id]
     local text=actionLabel(o,status and status.note)
     if o.kind=="accept" or o.kind=="turnin" then text=text:gsub(" — .*$","") end
-    return text:match("^[^\n]+") or text
+    return S.QuestLabel(o,text:match("^[^\n]+") or text)
 end
 
 local function header(g)
@@ -173,7 +173,7 @@ local function rows(f,list)
         local craft=S.craftGroup[o.id]
         local state=S.rows[o.id] or {}
         local done,count,need,note=state.done,state.count,state.need,state.note
-        if craft or state.optional or S.dead then done,count,need,note=S.Evaluate(o,S.obs) end
+        if not state.transport and (craft or state.optional or S.dead) then done,count,need,note=S.Evaluate(o,S.obs) end
         if state.optional and o.kind=="turnin" then
             local q=S.obs.quests[o.questId]
             if not (q and q.ready) then note="vérifier le crédit avant de rendre" end
@@ -196,9 +196,13 @@ local function rows(f,list)
         if craft and not state.optional then
             tag=f==routeBox and "Craft · " or (craft==S.state.cursor and "En cours · " or "G"..craft.." · ")
         end
+        if not done and not locked then objectiveLabel=S.QuestLabel(o,objectiveLabel) end
         local text=prefix..tag..objectiveLabel
         if not nativeCount and (need or (o.kind=="objective" and not (done and o.acquisition))) then text=text.."   "..(count or "?").."/"..(need or o.quantity or "?") end
         if note then text=text.."  ("..note..")" end
+        if state.transport then
+            text=text..(o.kind=="hearth" and " · Utilise-la dans tes sacs" or " · Clic pour guider").." · Clic droit pour ignorer"
+        end
         if confirm and (o.kind=="accept" or o.kind=="turnin" or o.acquisition or o.watch=="bag") then
             text=text.." · Clic droit pour confirmer cette ligne"
         end
@@ -206,7 +210,9 @@ local function rows(f,list)
         if not craft and done and returned(o) then text=nil end
         y=row(f,i,y,text,color,function(_,mouse)
             if locked or done then return end
-            if mouse=="RightButton" and (confirm or (craft and o.kind=="manual" and not o.watch)) then
+            if state.transport then
+                S.TransportClick(o,mouse)
+            elseif mouse=="RightButton" and (confirm or (craft and o.kind=="manual" and not o.watch)) then
                 S.state.manual[o.id]=true;S.Record("confirmation",o.id)
             elseif mouse=="RightButton" and state.optional then
                 -- Écarter une offre de quête ne vaut ni prise ni rendu.
@@ -367,7 +373,7 @@ SlashCmdList.WOWROAD=function(msg)
     elseif msg=="reprise" then S.Detour(nil);refresh()
     else print("WoWRoad · Glissez un en-tête pour déplacer les panneaux. /wowroad etat, zone, repartir, lockposition, resetposition, vendeur, réparer, classe, métier, auberge, vol, composant <ID>, équipement, reprise, rapport, ignorer confirmer.") end
 end
-tracker:SetScript("OnEvent",function(_,event,a,b)
+tracker:SetScript("OnEvent",function(_,event,a,b,c)
     if event=="PLAYER_LOGIN" then
         S.StartGearAdvice()
         if not S.Open then return end
@@ -384,6 +390,7 @@ tracker:SetScript("OnEvent",function(_,event,a,b)
         WoWRoadCharacter=WoWRoadCharacter or {};S.Open(WoWRoadCharacter)
         S.ObserveHistory();S.ObserveLife(event);build();ready=true;refresh()
     elseif ready then
+        if S.TransportEvent and not S.TransportEvent(event,a,c) then return end
         if S.journalChanges and (event=="QUEST_ACCEPTED" or event=="QUEST_REMOVED" or event=="QUEST_TURNED_IN") then
             local id=event=="QUEST_ACCEPTED" and S.readable(b) or S.readable(a)
             if type(id)=="number" and id>0 then S.journalChanges[id]=event=="QUEST_ACCEPTED" end
@@ -404,6 +411,12 @@ end)
 if S.journalChanges and (not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid("QUEST_REMOVED")) then
     tracker:RegisterEvent("QUEST_REMOVED")
 end
+if S.TransportEvent then
+    for _,event in ipairs({"HEARTHSTONE_BOUND","TAXIMAP_OPENED","TAXIMAP_CLOSED","TAXI_NODE_STATUS_CHANGED",
+        "UNIT_SPELLCAST_SUCCEEDED","BAG_UPDATE_COOLDOWN"}) do
+        if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid(event) then tracker:RegisterEvent(event) end
+    end
+end
 for _,event in ipairs({"PLAYER_LOGIN","PLAYER_ENTERING_WORLD","PLAYER_LEAVING_WORLD","PLAYER_LOGOUT","PLAYER_MONEY","PLAYER_DEAD","PLAYER_ALIVE","PLAYER_UNGHOST","QUEST_LOG_UPDATE","QUEST_ACCEPTED","QUEST_TURNED_IN","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED","SPELLS_CHANGED","TRADE_SKILL_LIST_UPDATE","PLAYER_LEVEL_UP","PLAYER_XP_UPDATE","ZONE_CHANGED_NEW_AREA","DISPLAY_SIZE_CHANGED","UI_SCALE_CHANGED"}) do
     if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid(event) then tracker:RegisterEvent(event) end
 end
@@ -420,10 +433,11 @@ tracker:SetScript("OnUpdate",function(_,dt)
     end
     elapsed=0
     local g=S.route.groups[S.state.cursor]
-    if S.ObserveLife() or dirty or (not S.dead and (S.OffersChanged() or
+    if S.ObserveLife() or dirty or (not S.dead and ((S.TransportsChanged and S.TransportsChanged()) or S.OffersChanged() or
         (g and g.type=="travel" and S.Arrived(g.objectives[1].point,S.Position())))) then
         dirty=false;refresh()
     end
+    if S.onTaxi then S.ResetNavigation();S.DrawWorldQuests(nil);return end
     S.NavTick(GetTime(),window:IsShown(),not repaint)
 end)
 

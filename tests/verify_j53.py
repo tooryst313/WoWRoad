@@ -55,6 +55,78 @@ def fixture():
         ])
 
 
+TRANSPORT_CASES = ("visite", "liaison", "pierre", "refus", "découverte", "vol", "indisponible",
+                   "interruption", "alias", "marche", "réduction", "correspondance", "sans-vue", "paiement",
+                   "sans-vue-directe", "inaccessible")
+CROSSING_CASES = ("traversée", "autre-continent")
+
+
+def transport_fixture():
+    sample = fixture()
+    def p(x):
+        return dict(x=x, y=50, uiMapId=1412, frame="forever", source="fixture")
+    camp, city = p(20), p(70)
+    sample["groups"] = [dict(id="g"+str(i), name="Camp", type="camp", instruction="", point=point,
+                             objectives=[row("a"+str(i), point=point)], craft=[])
+                        for i, point in enumerate((camp, city, camp), 1)]
+    first, second, third = sample["groups"]
+    first["transports"] = [
+        row("lier", "bind", p(22), npc=1, home="inn-1", aliases=["Village", "Comté-de-l'Or"], afterGroup="g1"),
+        row("station", "discover", p(24), npc=2, node=11, afterGroup="g1"),
+    ]
+    second["transports"] = [
+        row("vol", "flight", p(24), npc=2, node=12, destination=p(74), direct=True,
+            price=60, afterGroup="g2", **{"from": 11}),
+        row("ville", "discover", p(74), npc=4, node=12, afterGroup="g2"),
+        row("nouveau", "bind", p(72), npc=3, home="inn-3", aliases=["Ville"], afterGroup="g2"),
+    ]
+    third["transports"] = [
+        row("retour", "hearth", p(22), npc=1, home="inn-1", aliases=["Village", "Comté-de-l'Or"], afterGroup="g3"),
+    ]
+    return sample
+
+
+def crossing_fixture(pickup=False):
+    sample = fixture()
+    frames = sample["frames"]["forever"]
+    frames["1411"] = dict(frames["1412"], c=0)
+
+    def point(zone, x, **fields):
+        return dict(x=x, y=50, uiMapId=zone, frame="forever", source="fixture", **fields)
+
+    def flight(key, group, zone, origin, destination, x, y):
+        return row(key, "flight", point(zone, x), npc=origin, node=destination,
+                   destination=point(zone, y), direct=True, knownFrom=True, knownTo=True,
+                   afterGroup=group, **{"from": origin})
+
+    pier = point(1412, 70)
+    landing = point(1411, 16, transportArrival=True)
+    hunt, entrance = point(1411, 81), point(1411, 31)
+    sample["groups"] = [
+        dict(id="g1", type="travel", name="Quai", instruction="", point=pier, craft=[],
+             objectives=[row("quai", "arrive", pier)],
+             transports=[flight("vol", "g1", 1412, 11, 12, 24, 74)]),
+        dict(id="g2", type="travel", name="Traversée", instruction="", point=landing, craft=[],
+             objectives=[row("debarquer", "arrive", landing)]),
+        dict(id="g3", type="sector", name="Chasse", instruction="", point=hunt, craft=[],
+             objectives=[row("chasse", point=hunt)],
+             transports=[flight("chasse-vol", "g3", 1411, 21, 22, 21, 76)]),
+        dict(id="g4", type="travel", name="Entrée", instruction="", point=entrance, craft=[],
+             objectives=[row("entree", "arrive", entrance)],
+             transports=[flight("entree-vol", "g4", 1411, 22, 21, 76, 21)]),
+    ]
+    if pickup:
+        # Le donneur et le quai ne partagent ni leur repère ni leur preuve.
+        giver = point(1412, 77)
+        first = sample["groups"][0]
+        offer = first.pop("transports")
+        offer[0]["afterGroup"] = "donneur"
+        sample["groups"].insert(0, dict(id="donneur", type="camp", name="Donneur", instruction="",
+            point=giver, craft=[], transports=offer,
+            objectives=[row("prise", "accept", giver, questId=809, minLevel=1, classQuest=True)]))
+    return sample
+
+
 def craft_fixture():
     sample = fixture()
     first, second, third = sample["groups"][:3]
@@ -168,6 +240,10 @@ def journey_fixture():
 
 def invalid_cases(sample):
     changes = [
+        (0,"objectives",0,dict(classQuest=1)),
+        (1,"optionalAccepts",0,dict(classQuest="true")),
+        (0,"craft",6,dict(classQuest=True)),
+        (0,"objectives",0,dict(kind="manual", questId=None, classQuest=True)),
         (2,"objectives",0,dict(contour=[[42,70],[45,72],[46,70]])),
         (3,"objectives",0,dict(indices=[1,1])),
         (0,"craft",2,dict(tool=0)),
@@ -249,7 +325,10 @@ def simulate(package, runtime, route, case, saved=None):
     for name in modules:
         source = render(route) if name == "WoWRoad/Route.lua" else package.read(name)
         vm.execute(source, b"WoWRoad", ns, name=name)
-    if case.startswith("nettoyage-"):
+    if case.startswith("transport-"):
+        vm.execute((ROOT / "tests/transports.lua").read_bytes(), ns,
+                   case.removeprefix("transport-").encode(), name="transports.lua")
+    elif case.startswith("nettoyage-"):
         vm.execute((ROOT / "tests/nettoyage.lua").read_bytes(), ns,
                    case.removeprefix("nettoyage-").encode(), name="nettoyage.lua")
     elif case in REPORT_CASES:
@@ -259,7 +338,7 @@ def simulate(package, runtime, route, case, saved=None):
     else:
         vm.execute((ROOT / "tests/j53.lua").read_bytes(), ns, case.encode(), name="j53.lua")
     assert vm.globals()[b"calls"] == 0, f"Commande de jeu détectée pendant {case}"
-    if case in ("nettoyage-conserver", "nettoyage-recharger"):
+    if case in ("nettoyage-conserver", "nettoyage-recharger", "transport-départ"):
         # Aucune table ni fermeture Lua ne traverse les sessions. Le client
         # suivant ne reçoit que le texte sérialisé des deux SavedVariables.
         return "".join(f"{key} = {lua(report_to_lua(vm.globals()[key.encode()], runtime.lua_type))}\n"
@@ -308,6 +387,11 @@ def main():
     sample = fixture()
     validate(sample)
     print("Cas invalides rejetés par le contrat", invalid_cases(sample))
+    mixed = deepcopy(sample)
+    mixed["groups"][0]["objectives"][0]["classQuest"] = True
+    mixed["groups"][0]["objectives"].append(row("normal", "turnin",
+        sample["groups"][0]["objectives"][0]["point"], questId=701))
+    mixed["groups"][2]["objectives"][0]["classQuest"] = True
     departing = deepcopy(sample)
     tip = row("near", "accept", dict(x=44.89, y=76.66, uiMapId=1412, frame="forever", source="fixture"),
               questId=809, minLevel=4)
@@ -323,6 +407,10 @@ def main():
     ]
     # Chaque simulation crée son propre état Lua. render valide la route lors du chargement.
     cases = [
+        (mixed, ("classe",)),
+        (transport_fixture(), tuple("transport-" + case for case in TRANSPORT_CASES)),
+        (crossing_fixture(), tuple("transport-" + case for case in CROSSING_CASES)),
+        (crossing_fixture(pickup=True), ("transport-prise",)),
         (sample, READER_CASES + REPORT_CASES + SECTOR_CASES),
         (departing, ("visite",)),
         (remaining_fixture(), ("actions",)),
@@ -339,6 +427,9 @@ def main():
             print("Contrôles généraux", verify(package, luajit21, None, None))
         for runtime in (luajit21, lua51):
             count = sum(verify_journal(package, runtime))
+            saved = simulate(package, runtime, transport_fixture(), "transport-départ")
+            simulate(package, runtime, transport_fixture(), "transport-reprise", saved)
+            count += 2
             for fixture_route, scenarios in cases:
                 for case in scenarios:
                     simulate(package, runtime, fixture_route, case)

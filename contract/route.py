@@ -147,6 +147,10 @@ def action(row, kinds, seen, prior, frames, *, cleanup=False):
     key, kind = row.get("id"), row.get("kind")
     need(identifier(key) and key not in seen and text(row.get("label")), f"Identité d’action invalide ou répétée : {key}.")
     need(isinstance(kind, str) and kind in kinds, f"{key} — type d’action invalide.")
+    if "classQuest" in row:
+        need(kinds != CRAFT and kind in {"accept", "objective", "manual", "turnin"}
+             and integer(row.get("questId")) and type(row["classQuest"]) is bool,
+             f"{key} — marqueur de quête de classe invalide.")
     watch_fields(row, kinds == CRAFT)
     requires = row.get("requires", [])
     need(isinstance(requires, list) and all(isinstance(dep, str) and dep in prior for dep in requires),
@@ -188,6 +192,38 @@ def action(row, kinds, seen, prior, frames, *, cleanup=False):
         need(isinstance(materials, list) and all(isinstance(m, dict) and integer(m.get("item")) and
              integer(m.get("quantity")) for m in materials), f"{key} — composants invalides.")
     location(row, frames, kind)
+    seen.add(key)
+
+
+def transport(row, seen, frames):
+    """Un transport est facultatif et ne peut devenir une dépendance."""
+    need(isinstance(row, dict), "Transport attendu.")
+    key, kind = row.get("id"), row.get("kind")
+    need(identifier(key) and key not in seen and text(row.get("label")),
+         f"Identité de transport invalide ou répétée : {key}.")
+    error = f"{key} — données de transport invalides."
+    need(integer(row.get("npc")) and identifier(row.get("afterGroup")), error)
+    point(row.get("point"), frames)
+    fields = {"id", "kind", "label", "point", "npc", "afterGroup"}
+    if kind in ("bind", "hearth"):
+        fields.update(("home", "aliases"))
+        aliases = row.get("aliases")
+        need(identifier(row.get("home")) and isinstance(aliases, list) and all(text(s) for s in aliases), error)
+    else:
+        fields.add("node")
+        need(kind in ("discover", "flight") and integer(row.get("node")), error)
+    if kind in ("bind", "discover"):
+        fields.add("known")
+        need("known" not in row or type(row["known"]) is bool, error)
+    if kind == "flight":
+        fields.update(("from", "destination", "direct", "price", "knownFrom", "knownTo", "reachable", "observedAt"))
+        need(integer(row.get("from")) and row["from"] != row["node"] and type(row.get("direct")) is bool
+             and ("price" not in row or integer(row["price"], 0))
+             and all(type(row[name]) is bool for name in ("knownFrom", "knownTo") if name in row), error)
+        if "reachable" in row or "observedAt" in row:
+            need(type(row.get("reachable")) is bool and integer(row.get("observedAt")), error)
+        point(row.get("destination"), frames)
+    need(row.keys() <= fields, error)
     seen.add(key)
 
 
@@ -243,7 +279,8 @@ def validate(route):
         group_index[group_id] = index
         objectives, craft, optional = (group.get("objectives"), group.get("craft"), group.get("optionalAccepts", []))
         turnins = group.get("optionalTurnins", [])
-        need(all(isinstance(rows, list) for rows in (objectives, craft, optional, turnins)),
+        transports = group.get("transports", [])
+        need(all(isinstance(rows, list) for rows in (objectives, craft, optional, turnins, transports)),
              f"{group_id} — listes d’actions invalides.")
         if "journalCleanup" in group:
             need(index == 0 and group_id == "journal-cleanup" and group["journalCleanup"] is True
@@ -269,6 +306,17 @@ def validate(route):
             need(isinstance(objectives[0], dict) and objectives[0].get("kind") == "arrive",
                  f"{group_id} — le trajet doit commencer par une arrivée.")
         abandon = any(isinstance(row, dict) and row.get("kind") == "abandon" for row in objectives)
+        if transports:
+            need(objectives and not abandon, f"{group_id} — transport hors d’un groupe actif.")
+            for row in transports:
+                transport(row, seen, frames)
+                if group["type"] == "travel":
+                    # L'approche peut se faire en vol. La traversée reste obligatoire.
+                    destination = objectives[0].get("point")
+                    need(row["kind"] == "flight" and row["afterGroup"] == group_id
+                         and isinstance(destination, dict) and not destination.get("transportArrival"),
+                         f"{group_id} — transport hors d’une approche terrestre.")
+                bounds.append((row["id"], index, row["afterGroup"], "afterGroup"))
         if abandon:
             need(group["type"] == "camp" and not craft and not optional and not turnins and
                  "point" not in group and "instructionQuests" not in group,
@@ -300,7 +348,7 @@ def validate(route):
             action(row, CRAFT, seen, allowed, frames)
             end = row.get("expireWhen", {}).get("afterGroup")
             if end:
-                bounds.append((row["id"], index, end))
+                bounds.append((row["id"], index, end, "expireWhen.afterGroup"))
             if row.get("watch") == "turnin":
                 craft_returns.add(row["id"])
             if "rewardAction" in row:
@@ -323,9 +371,9 @@ def validate(route):
                  f"{group_id} — rendu facultatif sans repère ou affichage incorrect.")
         if cleanup_ids:
             check_cleanup_uses(group, cleanup_ids)
-    for key, start, end in bounds:
+    for key, start, end, field in bounds:
         need(group_index.get(end, -1) >= start,
-             f"{key} — expireWhen.afterGroup désigne un groupe absent ou antérieur ({end}).")
+             f"{key} — {field} désigne un groupe absent ou antérieur ({end}).")
     for index, suggested, count in journal:
         following = groups[index + 1]["objectives"][:count] if index + 1 < len(groups) else []
         pickups = {row["questId"] for row in following if row["kind"] == "accept"}

@@ -1,5 +1,16 @@
 # Historique de WoWRoad
 
+## Version 1.5.2
+
+WoWRoad 1.5.2 accompagne WoWPex 1.7.0 pour WoW Forever.
+
+- Les propositions de liaison et de retour au foyer tiennent compte de l’auberge, de la présence de la pierre dans les sacs et de sa recharge.
+- Le lecteur suit les stations découvertes et propose les vols entre stations connues. Chez le maître de départ, il vérifie la desserte et le prix du trajet en fonction de l’argent disponible.
+- Un vol peut rapprocher le personnage d’un quai ou d’une entrée de donjon. Le lecteur attend une position sur le continent du maître avant de proposer le vol. Survoler le repère ne valide pas l’arrivée. Les traversées gardent leurs propres étapes.
+- Les transports restent facultatifs et manuels. Un clic gauche guide vers le PNJ et un clic droit écarte la proposition. Le rapport distingue les actions effectuées, les refus, les indisponibilités et les vols interrompus.
+- Le panneau et les infobulles de la carte affichent en violet les quêtes de classe signalées par WoWPex. Les autres quêtes gardent leur couleur, y compris dans un même groupe.
+- Le marqueur `X-WoWRoad-Transports: 1` annonce la prise en charge des transports. Les formats `wowroad.route/1` et `wowroad.character-report/2` restent compatibles avec les routes et rapports antérieurs.
+
 ## Version 1.5.0
 
 - Les conseils d’équipement restent disponibles dans les sacs et au rendu d’une quête si une pièce sans statistiques exploitables occupe un emplacement sans lien avec les objets à comparer. Un choix incertain suspend le classement des récompenses.

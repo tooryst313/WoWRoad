@@ -69,7 +69,26 @@ local function matchAntur(id)
     local asked=J53jobs[#J53jobs].to
     assert(math.abs(asked.x-dest.x)<.001 and math.abs(asked.y-dest.y)<.001)
 end
-if cas=="actions" then
+if cas=="classe" then
+    local panel=login()
+    local violet="|cffc899ff"
+    assert(text(panel,1):find(violet.."exit|r",1,true))
+    assert(not text(panel,2):find(violet,1,true))
+    assert(panel.title.text:find(violet,1,true))
+    local entry=assert(pin(700))
+    assert(#entry.quests==2)
+    for _,q in ipairs(entry.quests) do
+        assert((q.title:find(violet,1,true)~=nil)==(q.id==700))
+    end
+    press(panel.buttons[2])
+    assert(not panel.title.text:find(violet,1,true))
+    history[701]=true
+    hand()
+    assert(not text(panel,1):find(violet,1,true))
+    novice()
+    assert(text(panel,1):find(violet.."Novices vaincus|r",1,true))
+    assert(S.obs.quests[99108].rows[1].text=="Novices vaincus")
+elseif cas=="actions" then
     history[402],history[403],history[404]=true,true,true
     active[401]={line(0,10)}
     local panel=login()

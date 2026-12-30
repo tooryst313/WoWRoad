@@ -1,7 +1,7 @@
 local _,S=...
 local read,safe=S.read,S.readable
 local function number(n,min)
-    if type(n)=="number" and n%1==0 and n>=min then return n end
+    return type(n)=="number" and n>=min and n%1==0 and n or nil
 end
 local function get(t,k)
     if type(t)=="table" then return safe(t[k]) end
@@ -9,6 +9,7 @@ end
 local function text(s)
     if type(s)=="string" and s:find("%S") then return s end
 end
+S.ReportInteger,S.ReportText=number,text
 
 function S.SkillLines(result,seen)
     local api=type(C_SkillInfo)=="table" and C_SkillInfo or {}
@@ -109,6 +110,18 @@ local function pet()
     return info,info.family and info.name and info.level and info.spellsStatus=="ok"
 end
 
+-- Valeur directe seulement. Le délai lu au rapport ne prouve jamais que
+-- l'objet est prêt pendant une visite ultérieure.
+function S.StoneCooldown()
+    local start,duration,enabled=read(C_Item and C_Item.GetItemCooldown,6948)
+    if start==nil then
+        start,duration,enabled=read(C_Container and C_Container.GetItemCooldown or GetItemCooldown,6948)
+    end
+    if type(start)~="number" or type(duration)~="number" or duration<0
+        or not (enabled==1 or enabled==true) then return nil end
+    return math.max(0,start+duration-GetTime())
+end
+
 -- La destination et la quantité ne changent pas nécessairement ensemble.
 -- Entre BAG_UPDATE_DELAYED et OnUpdate, les sacs peuvent être plus récents.
 local function hearthstone(at,bags,session,closing,invalidXP,noPlayer,section,before)
@@ -146,6 +159,10 @@ local function hearthstone(at,bags,session,closing,invalidXP,noPlayer,section,be
     local data=(place or count) and {destination=place,ordinaryCount=count,
         bindCapturedAt=place and bindAt,bindSource=place and bindSource,
         countCapturedAt=count and countAt,countSource=count and source}
+    if data and not noPlayer and count and count>0 then
+        local remaining=S.StoneCooldown()
+        if remaining then data.cooldownRemaining=math.ceil(remaining);data.cooldownCapturedAt=at end
+    end
     local result=section(at,place and count and "ok" or data and "partial" or "unavailable",data)
     if data then result.dataCapturedAt=math.min(bindAt,countAt) end
     if result.status=="ok" then
@@ -180,11 +197,22 @@ local function flights(at,old)
                 local kind=state==states.Current and "current" or state==states.Reachable and "reachable"
                     or state==states.Unreachable and "unreachable"
                 if kind=="current" then view.masterNodeId=id end
-                if kind then view.nodes[#view.nodes+1]={nodeId=id,state=kind,name=text(get(row,"name"))} end
+                if kind then
+                    -- Le coût se lit à l'index de la fenêtre, pas à l'ID permanent.
+                    local slot=number(get(row,"slotIndex"),1)
+                    local price
+                    if kind=="reachable" and slot then
+                        price=number(read(TaxiNodeCost,slot),0)
+                        -- Un coût spécial n'est pas nécessairement gratuit.
+                        if price==0 and text(get(row,"specialIconCostString")) then price=nil end
+                    end
+                    view.nodes[#view.nodes+1]={nodeId=id,state=kind,name=text(get(row,"name")),price=price}
+                end
             end
         end
     end
     if view.masterNodeId then
+        if S.taxiOpen then S.taxiView=view end
         data.byMaster=data.byMaster or {}
         data.knownByNode=data.knownByNode or {}
         data.byMaster[view.masterNodeId]=view
@@ -529,7 +557,9 @@ function S.CollectContext(sections,old,at,event,section,session,preserve,closing
     -- Les fenêtres de taxi et de métier ne sont lisibles que pendant la visite.
     local before=old.flightPaths
     local view
-    if not noPlayer and (not event or event=="PLAYER_LOGIN" or event=="TAXIMAP_OPENED") then
+    if not noPlayer and (not event or event=="PLAYER_LOGIN" or event=="TAXIMAP_OPENED"
+        or event=="TAXI_NODE_STATUS_CHANGED" or (S.taxiOpen and event=="UPDATE")) then
+        if S.taxiOpen then S.taxiView=nil end
         view=flights(at,before and before.data)
     end
     if view then

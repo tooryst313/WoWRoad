@@ -1,6 +1,6 @@
 # Provenance
 
-WoWRoad réutilise le lecteur passif SillageRoute 0.2.6. Les commits d’extraction indiquent les révisions d’origine et leurs auteurs. Le code de l’addon est sous GPL-3.0-only. La version 1.5.0 conserve le guidage passif, les rappels facultatifs et le rapport de personnage. Elle prend en charge les étapes manuelles de gestion du journal et les conseils d’équipement. Le paquet distribué ne contient aucune route personnelle. Le dépôt fournit un exemple indépendant.
+WoWRoad réutilise le lecteur passif SillageRoute 0.2.6. Les commits d’extraction indiquent les révisions d’origine et leurs auteurs. Le code de l’addon est sous GPL-3.0-only. WoWRoad 1.5.2 conserve le suivi du journal, les conseils d’équipement et le rapport de personnage. Le lecteur signale en violet les quêtes de classe et suit la liaison du foyer, la recharge de la pierre et les vols proposés par la route. Le guidage des vols peut aussi accompagner l’approche d’un quai ou d’une entrée de donjon. Les actions de jeu restent manuelles. Le paquet sans route ne contient aucune donnée personnelle. Le dépôt fournit un exemple indépendant.
 
 Le paquet épingle Polestar au commit `5c8ae36b4b91d464b1492b80314ba8ea98f2e59f`. Il reprend Nav, les cartes dérivées chargées à la demande, GroundSafety, des textures et les parties consultatives de Gear et Rewards. Les crédits et notices d’origine accompagnent le paquet. Les scripts de construction sélectionnent et renomment les modules et retirent les actions de jeu des modules de conseils.
 

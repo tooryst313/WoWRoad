@@ -74,7 +74,7 @@ local function entries(map,b,aimPoint)
                 if x>=0 and x<=1 and y>=0 and y<=1 then
                     local q=byQuest[o.questId]
                     if not q then
-                        q={id=o.questId,title=title(o.questId),lines={},x=x,y=y}
+                        q={id=o.questId,title=S.QuestLabel(o,title(o.questId)),lines={},x=x,y=y}
                         byQuest[o.questId]=q;ordered[#ordered+1]=q
                     end
                     q.lines[#q.lines+1]=line(o,row)

@@ -10,6 +10,8 @@ Le validateur refuse les surfaces d’objectif dessinées. Le jeu gère ses prop
 
 `WoWRoadCharacterReport` représente l’autre sens de l’échange, au format `wowroad.character-report/2`. Ses sections portent leurs dates et les états `ok`, `partial` ou `unavailable`. Les valeurs absentes restent inconnues. Le rapport ne dépend d’aucun groupe ou profil de route.
 
+Le booléen facultatif `classQuest` signale une quête de classe sur une ligne `accept`, `objective`, `manual` ou `turnin` portant un `questId`. La valeur `true` colore en violet le libellé actif et son titre dans le panneau et sur la carte. Cette information reste propre à chaque ligne, y compris dans un groupe mixte. Une route sans ce champ conserve son affichage et ses règles de validation.
+
 ## Invariants de guidage
 
 WoWRoad suit les groupes de WoWPex dans l’ordre prévu. Le marqueur `X-Route-Expire-After-Group: 1` du TOC déclare la prise en charge de la borne facultative `expireWhen.afterGroup`. Les routes antérieures sans cette borne restent lisibles. Les choix locaux ne modifient ni la route ni ses dépendances. Les actions de jeu restent manuelles.
@@ -19,6 +21,25 @@ WoWRoad suit les groupes de WoWPex dans l’ordre prévu. Le marqueur `X-Route-E
 La progression est propre au personnage et au couple `id/revision` de la route. Changer la version du lecteur ne change aucune de ces clés. La mise à jour conserve le fichier actif `WoWRoad/Route.lua` et les deux SavedVariables par personnage, `WoWRoadCharacter` et `WoWRoadCharacterReport`. La collecte du rapport fonctionne aussi sans route.
 
 La borne de groupe suit la position dans la liste des groupes. Dans une suite `g9`, `g10`, `g11`, une offre bornée à `g10` reste disponible pendant ce groupe puis expire en entrant dans `g11`. Les preuves de métier et les crédits de quête restent indépendants de cette échéance. Une offre écartée ne débloque aucune étape principale.
+
+### Transports facultatifs
+
+Un camp ou un secteur avec des objectifs principaux peut porter la liste `transports`. Elle décrit des possibilités à réexaminer en jeu. Le curseur principal reste indépendant de ces actions. Chaque entrée possède un `id` unique dans la route, un `kind`, un `label`, le PNJ `npc` et son `point` géographique. La borne inclusive `afterGroup` désigne le groupe courant ou un groupe suivant. Les dépendances, les instructions de quête, le nettoyage du journal et les groupes d’abandon restent distincts des transports facultatifs.
+
+Un groupe `travel` peut aussi proposer un `flight` pour rejoindre son repère, avec `afterGroup` égal à son propre identifiant. Le repère `arrive` conserve sa position réelle. La traversée en bateau ou en zeppelin, identifiée par `transportArrival` sur le point d’arrivée, n’accepte aucun vol. Après le débarquement, une nouvelle offre éventuelle appartient au groupe suivant.
+
+| Action | Champs spécifiques | Vérification |
+|---|---|---|
+| `bind` | `home`, `aliases`, `known` facultatif | Proposer la liaison chez l’aubergiste si le foyer est différent. |
+| `hearth` | `home`, `aliases` | Vérifier le foyer lié et la possession de la pierre prête à l’emploi. Le point identifie l’aubergiste du foyer. |
+| `discover` | `node`, `known` facultatif | Guider vers le maître de la station à découvrir. |
+| `flight` | `from`, `node`, `destination`, `direct` | Le repère `point` vise le maître de départ. Le point `destination` décrit l’arrivée du vol. Vérifier la desserte et le prix en jeu. |
+
+`home` est une clé stable du foyer, indépendante du réseau aérien. `aliases` contient les noms de lieu associés et peut être vide. Les identifiants de PNJ et de stations sont des entiers strictement positifs. Les stations `from` et `node` d’un vol sont distinctes. Les indicateurs booléens `known`, `knownFrom` et `knownTo` décrivent les connaissances au départ du parcours, quand elles sont disponibles.
+
+Pour un vol, `direct` signale une liaison directe répertoriée. Une correspondance peut rester accessible si `direct` vaut `false`. Le montant indicatif `price` en cuivres est facultatif. Un montant nul signifie gratuit. La paire facultative `reachable` (booléen) et `observedAt` (date Unix) décrit un relevé du départ vers cette destination. Une carte ouverte ultérieurement peut modifier le constat. L’absence de prix ou d’observation conserve l’incertitude.
+
+La publication et la restauration des routes comportant ces actions exigent `## X-WoWRoad-Transports: 1` dans le TOC. Les anciennes routes conservent leurs rappels `craft/manual` et leur comportement d’origine. Le lecteur ne déduit aucune nouvelle action à partir de leur libellé.
 
 ### Nettoyage facultatif du journal au départ
 
@@ -113,6 +134,12 @@ WoWRoad mémorise l’expiration dans la progression du personnage, même si la 
 ## Rapport de personnage
 
 Dans `wowroad.character-report/2`, le dernier relevé complet reste daté dans `lastComplete.dataCapturedAt` et séparé dans `lastComplete.data`. Le journal distingue les ID encore lisibles, les objectifs partiels, `lastCompleteActive`, `lastCompleteCompleted` et les événements de rendu.
+
+### État des transports au relevé
+
+- `sections.hearthstone.data` distingue le lieu de liaison `destination` et la quantité `ordinaryCount`. Quand la recharge est lisible, `cooldownRemaining` décrit le nombre de secondes restantes à `cooldownCapturedAt`. Ce nombre ne prédit pas la disponibilité lors d’une autre visite.
+- `sections.flightPaths.data.knownByNode` conserve les stations connues. Dans `byMaster`, chaque départ a sa propre date `capturedAt`. Les entrées `nodes` précisent le `nodeId`, l’état depuis ce départ et, si disponible, le prix observé `price` en cuivres. L’état `unreachable` porte sur le trajet observé et ne supprime aucune découverte.
+- `sections.wowroad.data` rattache la progression à `routeId`, `revision` et au groupe courant `group`. Quand il est présent, le dictionnaire `transports` associe à chaque identifiant d’action un état. Les résultats distinguent proposition (`offered`), action effectuée (`completed`), connaissance préalable (`known`), refus (`ignored`), indisponibilité (`unavailable`), dépassement (`expired`) et interruption (`interrupted`).
 
 ### Fraîcheur à la fermeture
 
