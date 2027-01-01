@@ -323,14 +323,14 @@ function testGeography()
     local o={id='test-cycle',kind='objective',point=a,alternatives={b,a},spawns={a,b,c,c}}
     assert(#ns.ObjectiveGeometry(o).points==3,'doublons source')
     assert(ns.Waypoint(o,offset(c,20),10)==c,'spawn hors alternatives')
-    ns.ResetWaypoints(o.id)
+    ns.ResetWaypoints()
     assert(ns.Waypoint(o,offset(a,20),20)==a)
     assert(ns.Waypoint(o,ns.World(a),22)==b)
     assert(ns.Waypoint(o,ns.World(b),24)==c)
     assert(ns.Waypoint(o,ns.World(c),26)==a,'cycle reprend sur le plus ancien')
     assert(ns.Waypoint(o,ns.World(a),28)==b,'cycle continue')
     assert(ns.Waypoint(o,offset(c,0,-20),400)==c,'expiration des visites')
-    ns.ResetWaypoints(o.id)
+    ns.ResetWaypoints()
     assert(ns.Waypoint(o,offset(a,20),500)==a)
     ns.RefuseWaypoint(o,a,500)
     assert(ns.Waypoint(o,offset(a,20),501)==b)
@@ -352,11 +352,11 @@ function testGeography()
     assert(#ns.ObjectiveGeometry(safety).points==3)
     assert(ns.Waypoint(safety,offset(phase,20),540)==a,'phase inconnue exclue')
     local observed=offset(phase,20);observed.phase=2
-    ns.ResetWaypoints(safety.id);assert(ns.Waypoint(safety,observed,542)==phase)
+    ns.ResetWaypoints();assert(ns.Waypoint(safety,observed,542)==phase)
     local noHeight=offset(high,20);noHeight.z=nil
-    ns.ResetWaypoints(safety.id);assert(ns.Waypoint(safety,noHeight,544)==a,'altitude inconnue exclue')
+    ns.ResetWaypoints();assert(ns.Waypoint(safety,noHeight,544)==a,'altitude inconnue exclue')
     local height=offset(high,20);height.z=30
-    ns.ResetWaypoints(safety.id);assert(ns.Waypoint(safety,height,546)==high)
+    ns.ResetWaypoints();assert(ns.Waypoint(safety,height,546)==high)
     local manual={id='source',kind='manual',questId=788,point=a,spawns={a,b}}
     assert(ns.Waypoint(manual,offset(b,20),550)==b,'guidage local sur une interaction manuelle')
     local path={id='path',kind='arrive',point=a,path={b,a}}

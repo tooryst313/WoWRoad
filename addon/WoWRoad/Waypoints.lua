@@ -187,9 +187,6 @@ function S.RefuseWaypoint(aim,p,now)
     end
 end
 
-function S.ResetWaypoints(id)
-    if not id then current=nil;state=nil;refused=nil;return end
-    if current then
-        for aim in pairs(current) do if aim.id==id then current[aim]=nil end end
-    end
+function S.ResetWaypoints()
+    current, state, refused = nil, nil, nil
 end

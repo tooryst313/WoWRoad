@@ -132,8 +132,8 @@ def watch_fields(row, craft):
     if "index" in row:
         need(mode in {"bag", "credit"}, f"{key} — indice inattendu.")
         positive("index")
-    if "quantity" in row:
-        need(mode in {"bag", "budget", "credit"}, f"{key} — quantité inattendue.")
+    if "quantity" in row and mode not in {"bag", "budget"}:
+        need(mode == "credit", f"{key} — quantité inattendue.")
         positive("quantity")
     if "skill" in row or "minSkill" in row:
         need(mode in {"accept", "credit", "turnin", "recipe"}, f"{key} — compétence inattendue.")
