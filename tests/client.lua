@@ -56,6 +56,7 @@ function methods:IsShown()return self.shown~=false end
 function methods:SetScript(k,v)self.scripts[k]=v end
 function methods:RegisterEvent(k)self.events[k]=true end
 function methods:SetText(s)self.text=s end
+function methods:SetTextColor(r,g,b)self.textColor={r,g,b} end
 function methods:SetChecked(v)self.checked=v end
 function methods:GetChecked()return self.checked end
 function methods:GetStringHeight()return 15 end

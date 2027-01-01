@@ -200,13 +200,17 @@ local function rows(f,list)
         local text=prefix..tag..objectiveLabel
         if not nativeCount and (need or (o.kind=="objective" and not (done and o.acquisition))) then text=text.."   "..(count or "?").."/"..(need or o.quantity or "?") end
         if note then text=text.."  ("..note..")" end
-        if state.transport then
+        local pickup=state.optional and not craft and o.kind=="item"
+        if pickup then
+            text=text..(o.point and " · Clic pour guider" or "").." · Clic droit pour ignorer"
+        elseif state.transport then
             text=text..(o.kind=="hearth" and " · Utilise-la dans tes sacs" or " · Clic pour guider").." · Clic droit pour ignorer"
         end
         if confirm and (o.kind=="accept" or o.kind=="turnin" or o.acquisition or o.watch=="bag") then
             text=text.." · Clic droit pour confirmer cette ligne"
         end
-        local color=done and {.53,.82,.59} or locked and {.65,.65,.65} or craft and not state.optional and {.47,.88,1} or {1,.94,.79}
+        local color=done and {.53,.82,.59} or locked and {.65,.65,.65} or pickup and {.38,.68,1}
+            or craft and not state.optional and {.47,.88,1} or {1,.94,.79}
         if not craft and done and returned(o) then text=nil end
         y=row(f,i,y,text,color,function(_,mouse)
             if locked or done then return end

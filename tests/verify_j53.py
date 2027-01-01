@@ -61,6 +61,20 @@ TRANSPORT_CASES = ("visite", "liaison", "pierre", "refus", "découverte", "vol",
 CROSSING_CASES = ("traversée", "autre-continent")
 
 
+def pickups_fixture(incidental=False):
+    sample = fixture()
+    first = sample["groups"][0]
+    first["craft"] = []
+    point = sample["groups"][1]["objectives"][0]["point"]
+    first["optionalPickups"] = [
+        row("livre", "item", point, questId=79949, item=215816, quantity=1),
+        row("pendentif", "item", questId=635, item=4614, quantity=1),
+    ]
+    if incidental:
+        first["optionalPickups"][1]["incidental"] = True
+    return sample
+
+
 def transport_fixture():
     sample = fixture()
     def p(x):
@@ -408,6 +422,8 @@ def main():
     # Chaque simulation crée son propre état Lua. render valide la route lors du chargement.
     cases = [
         (mixed, ("classe",)),
+        (pickups_fixture(), ("ramassage", "ramassage-groupe")),
+        (pickups_fixture(incidental=True), ("butin-actif",)),
         (transport_fixture(), tuple("transport-" + case for case in TRANSPORT_CASES)),
         (crossing_fixture(), tuple("transport-" + case for case in CROSSING_CASES)),
         (crossing_fixture(pickup=True), ("transport-prise",)),

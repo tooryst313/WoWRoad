@@ -1,5 +1,13 @@
 # Historique de WoWRoad
 
+## Version 1.5.3-rc.1 · Candidat local
+
+WoWRoad 1.5.3-rc.1 accompagne WoWPex 1.7.1-rc.2 pour WoW Forever.
+
+- Les livres et autres objets à ramasser en chemin apparaissent en bleu parmi les activités facultatives du groupe. Le compteur suit la quantité en sac, même à journal plein.
+- Un clic gauche active le guidage quand un repère existe. Un clic droit écarte le rappel. Aucun ramassage facultatif ne retarde le groupe ni ne valide une quête.
+- Le lecteur déclare `## X-WoWRoad-Optional-Pickups: 1`. Les anciennes routes et les progressions restent compatibles.
+
 ## Version 1.5.2
 
 WoWRoad 1.5.2 accompagne WoWPex 1.7.0 pour WoW Forever.

@@ -2,7 +2,7 @@
 
 `wowroad.route/1` est une route ordonnée, identifiée par `id` et `revision`. Le JSON est la forme d’échange. `Route.lua` affecte la même table au namespace de l’addon. Le sérialiseur valide les données telles qu’elles ont été sauvegardées.
 
-Un groupe `camp`, `sector` ou `travel` contient des objectifs bloquants, des lignes métiers distinctes et des prises facultatives. Un camp de passage peut contenir uniquement des prises facultatives au point du camp. Le curseur le franchit sans arrêt et ses prises restent visibles à proximité pendant le trajet qui suit. Une dépendance principale désigne une action bloquante antérieure. Une prise facultative peut aussi dépendre d’une autre prise facultative antérieure. Les prises facultatives visibles et les lignes métiers ne font pas avancer le curseur principal. Un objectif natif décrit l’ID de quête et l’indice de ligne du journal à partir de 1. Une confirmation manuelle permet de conserver un repère quand cette correspondance est incertaine. Quand ce repère porte un ID de quête, le lecteur le valide aussi dès que le jeu indique que cette quête est prête à rendre ou déjà rendue.
+Un groupe `camp`, `sector` ou `travel` contient des objectifs bloquants, des lignes métiers distinctes, des prises et des ramassages facultatifs. Un camp de passage peut contenir uniquement des prises facultatives au point du camp. Le curseur le franchit sans arrêt et ses prises restent visibles à proximité pendant le trajet qui suit. Une dépendance principale désigne une action bloquante antérieure. Une prise facultative peut aussi dépendre d’une autre prise facultative antérieure. Les prises facultatives visibles et les lignes métiers ne font pas avancer le curseur principal. Un objectif natif décrit l’ID de quête et l’indice de ligne du journal à partir de 1. Une confirmation manuelle permet de conserver un repère quand cette correspondance est incertaine. Quand ce repère porte un ID de quête, le lecteur le valide aussi dès que le jeu indique que cette quête est prête à rendre ou déjà rendue.
 
 Chaque position indique sa provenance et ses coordonnées en pourcentages de carte. Le cadre `era` ou `forever` détermine la projection. Le repère principal `point` fixe la destination de départ. Le lecteur utilise les positions sources `spawns` et les `alternatives` compatibles pour le guidage local. Une position sans projection reste documentée. Une confirmation manuelle de quête peut conserver les apparitions sans recevoir d’indice natif.
 
@@ -21,6 +21,16 @@ WoWRoad suit les groupes de WoWPex dans l’ordre prévu. Le marqueur `X-Route-E
 La progression est propre au personnage et au couple `id/revision` de la route. Changer la version du lecteur ne change aucune de ces clés. La mise à jour conserve le fichier actif `WoWRoad/Route.lua` et les deux SavedVariables par personnage, `WoWRoadCharacter` et `WoWRoadCharacterReport`. La collecte du rapport fonctionne aussi sans route.
 
 La borne de groupe suit la position dans la liste des groupes. Dans une suite `g9`, `g10`, `g11`, une offre bornée à `g10` reste disponible pendant ce groupe puis expire en entrant dans `g11`. Les preuves de métier et les crédits de quête restent indépendants de cette échéance. Une offre écartée ne débloque aucune étape principale.
+
+### Ramassages facultatifs
+
+WoWPex 1.7.1-rc.2 peut ajouter `optionalPickups` à un groupe disposant d’objectifs principaux, hors étapes d’abandon. WoWRoad 1.5.3-rc.1 annonce la prise en charge de ces lignes avec `## X-WoWRoad-Optional-Pickups: 1` dans le TOC. La publication et la restauration d’une route qui les utilise exigent ce marqueur. Les anciennes routes restent lisibles sans conversion.
+
+Chaque ligne porte un identifiant unique `id`, le type `kind: "item"`, un libellé `label` et trois entiers positifs `questId`, `item` et `quantity`. Le repère `point` est facultatif. La ligne bleue reste visible sans repère et seul le clic droit pour l’écarter est alors disponible. Avec un repère, le clic gauche permet aussi le guidage.
+
+Le lecteur suit le stock en sac pendant le groupe courant. Il masque la ligne si la quantité suffit ou si la quête est rendue. Une quête déjà active masque aussi la ligne, sauf si `incidental: true` signale du butin utile en cours de quête. Pour les autres ramassages, omettre ce champ.
+
+Un ramassage n’utilise aucune place au journal. Le lecteur ne crédite aucune prise ni aucun rendu et ne conditionne jamais la progression à cet objet. Après un ramassage ou un refus, le guidage reprend les objectifs du groupe. Le changement de groupe retire les rappels restants.
 
 ### Transports facultatifs
 

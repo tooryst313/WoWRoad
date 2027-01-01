@@ -230,7 +230,7 @@ def transport(row, seen, frames):
 def check_cleanup_uses(group, suggested):
     """Un conseil facultatif ne doit pas viser une quête utilisée par la suite."""
     refs = list(group.get("instructionQuests", []))
-    for field in ("objectives", "craft", "optionalAccepts", "optionalTurnins"):
+    for field in ("objectives", "craft", "optionalAccepts", "optionalTurnins", "optionalPickups"):
         for row in group.get(field, []):
             refs.extend(row[key] for key in ("questId", "rewardQuestId") if key in row)
             conditions = row.get("conditions", {})
@@ -279,8 +279,9 @@ def validate(route):
         group_index[group_id] = index
         objectives, craft, optional = (group.get("objectives"), group.get("craft"), group.get("optionalAccepts", []))
         turnins = group.get("optionalTurnins", [])
+        pickups = group.get("optionalPickups", [])
         transports = group.get("transports", [])
-        need(all(isinstance(rows, list) for rows in (objectives, craft, optional, turnins, transports)),
+        need(all(isinstance(rows, list) for rows in (objectives, craft, optional, turnins, pickups, transports)),
              f"{group_id} — listes d’actions invalides.")
         if "journalCleanup" in group:
             need(index == 0 and group_id == "journal-cleanup" and group["journalCleanup"] is True
@@ -306,6 +307,15 @@ def validate(route):
             need(isinstance(objectives[0], dict) and objectives[0].get("kind") == "arrive",
                  f"{group_id} — le trajet doit commencer par une arrivée.")
         abandon = any(isinstance(row, dict) and row.get("kind") == "abandon" for row in objectives)
+        if pickups:
+            need(objectives and not abandon,
+                 f"{group_id} — ramassage facultatif hors d’un groupe actif.")
+            for row in pickups:
+                action(row, {"item"}, seen, prior, frames)
+                need(integer(row.get("questId")) and
+                     row.keys() <= {"id", "kind", "questId", "item", "quantity", "label", "point", "incidental"} and
+                     ("incidental" not in row or row["incidental"] is True),
+                     f"{group_id} — ramassage facultatif invalide.")
         if transports:
             need(objectives and not abandon, f"{group_id} — transport hors d’un groupe actif.")
             for row in transports:

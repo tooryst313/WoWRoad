@@ -25,7 +25,7 @@ for index, g in ipairs(route.groups) do
         craftRows[#craftRows+1]=o
         S.craftGroup[o.id]=index
     end
-    for _, list in ipairs({g.objectives, g.craft, g.optionalAccepts or {},g.optionalTurnins or {}}) do
+    for _, list in ipairs({g.objectives, g.craft, g.optionalAccepts or {},g.optionalTurnins or {},g.optionalPickups or {}}) do
         for _, o in ipairs(list) do
             byId[o.id] = o
             if o.kind=="abandon" then
@@ -150,6 +150,11 @@ local function observeCollection(o,obs,remaining,eligible)
     if n~=nil then record.last=n end
 end
 
+local function validCredit(row,quantity)
+    return row and row.need==quantity and type(row.count)=="number"
+        and row.count>=0 and row.count%1==0 and row.count<=quantity
+end
+
 local function watch(o,obs,q)
     if o.watch=="budget" then
         local n=obs.items[o.item]
@@ -171,8 +176,7 @@ local function watch(o,obs,q)
     if o.watch=="bag" then
         local n=obs.items[o.item]
         if o.includeCredit and n and n<o.quantity then
-            if row and row.need==o.quantity and type(row.count)=="number"
-                and row.count>=0 and row.count%1==0 and row.count<=row.need then
+            if validCredit(row,o.quantity) then
                 return n+row.count>=o.quantity,n+row.count,o.quantity,"sac et crédits"
             end
             return nil,n,o.quantity,"en sac · crédit à vérifier"
@@ -198,8 +202,8 @@ local function acquired(o,obs,q)
     end
     local n=(obs.items or {})[item]
     if type(n)~="number" or n<0 or n%1~=0 then n=nil end
-    local count=row and row.count
-    if row and row.need==quantity and type(count)=="number" and count>=0 and count%1==0 and count<=quantity then
+    if validCredit(row,quantity) then
+        local count=row.count
         if count==quantity then return true,count,quantity,"crédit obtenu" end
         if n==nil or n<count then return false,count,quantity,"journal" end
     end
@@ -404,6 +408,7 @@ local function localOffers(cursor,pos)
             end
             if i==cursor then
                 for _,o in ipairs(g.optionalTurnins or {}) do offers[#offers+1]=o end
+                for _,o in ipairs(g.optionalPickups or {}) do offers[#offers+1]=o end
             end
         end
     end
@@ -422,10 +427,15 @@ function S.OffersChanged()
     return false
 end
 
-local function available(o,obs)
+local function requirementsMet(o,obs)
     for _,id in ipairs(o.requires or {}) do
         if not S.Evaluate(byId[id],obs) then return false end
     end
+    return true
+end
+
+local function available(o,obs)
+    if not requirementsMet(o,obs) then return false end
     local q=o.questId and obs.quests[o.questId]
     if o.watch=="credit" or o.watch=="turnin" then
         if not (q and q.active) then return false end
@@ -562,10 +572,7 @@ function S.Refresh(obs)
         local complete=true
         for _,o in ipairs(g.objectives) do
             local done,count,need,note=S.Evaluate(o,obs)
-            local locked=false
-            for _,id in ipairs(o.requires or {}) do
-                if not S.Evaluate(byId[id],obs) then locked=true end
-            end
+            local locked=not requirementsMet(o,obs)
             S.rows[o.id]={done=done,count=count,need=need,note=note,locked=locked}
             if not done or (locked and pickup(o)) then complete=false end
         end
@@ -584,12 +591,16 @@ function S.Refresh(obs)
     for _,o in ipairs(S.localOffers) do
         local q=obs.quests[o.questId]
         local unlocked
-        if o.kind=="turnin" then unlocked=q and (q.active or q.ready)
+        -- Ramasser en sac ne demande ni place au journal ni prise de quête.
+        if o.kind=="item" then
+            -- Le butin d'un objectif peut aussi concerner une quête en cours.
+            unlocked=not st.history[o.questId] and not (q and q.turned)
+                and (o.incidental or not (q and q.active))
+        elseif o.kind=="turnin" then unlocked=q and (q.active or q.ready)
         else unlocked=obs.level and obs.level>=o.minLevel and obs.journalFree~=0 end
-        for _,id in ipairs(o.requires or {}) do
-            if not S.Evaluate(byId[id],obs) then unlocked=false end
+        if unlocked and not st.expired[o.id] and requirementsMet(o,obs) and not S.Evaluate(o,obs) then
+            showOffer(o)
         end
-        if unlocked and not st.expired[o.id] and not S.Evaluate(o,obs) then showOffer(o) end
     end
     if S.RefreshTransports then S.RefreshTransports(obs) end
     local function usable(o)

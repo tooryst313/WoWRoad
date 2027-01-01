@@ -1,4 +1,4 @@
-# WoWRoad 1.5.2 pour WoW Forever
+# WoWRoad 1.5.3-rc.1 pour WoW Forever
 
 WoWRoad guide le personnage le long d’une route produite par WoWPex. Le panneau affiche les quêtes et les métiers. La flèche et les cartes indiquent la destination. Toutes les actions de jeu restent manuelles. Le rapport du personnage est enregistré localement, même sans route.
 
@@ -6,7 +6,11 @@ WoWRoad affiche en violet les quêtes de classe signalées par WoWPex dans le pa
 
 ## Rappels facultatifs
 
-WoWRoad 1.5.2 accompagne WoWPex 1.7.0. Le TOC annonce la prise en charge de `expireWhen.afterGroup` avec `X-Route-Expire-After-Group: 1`. Les schémas restent `wowroad.route/1` et `wowroad.character-report/2`.
+Ce candidat local accompagne WoWPex 1.7.1-rc.2. Le TOC annonce la prise en charge de `expireWhen.afterGroup` avec `X-Route-Expire-After-Group: 1`. Les schémas restent `wowroad.route/1` et `wowroad.character-report/2`.
+
+Les [ramassages facultatifs](contract/README.md#ramassages-facultatifs) figurent en **bleu** dans la liste des activités du groupe courant. Un clic gauche guide vers l’objet si un repère est disponible. Un clic droit écarte la proposition. Le compteur suit les sacs. La ligne disparaît quand vous avez la quantité indiquée ou quittez le groupe. Vous pouvez ramasser un livre même si votre journal est plein. Vous restez libre de le proposer plus tard au donneur de quête.
+
+Le lecteur annonce cette fonction avec `## X-WoWRoad-Optional-Pickups: 1` dans son TOC. Les anciennes routes conservent leurs consignes de ramassage sous forme de texte.
 
 Le panneau principal rassemble les rappels de transport, de foyer et de service sous **Facultatif**, avec les offres de quête. Un clic gauche guide vers le repère disponible. Un clic droit retire le rappel ou écarte l’offre de quête sans la créditer. Ignorer ces lignes laisse le parcours se dérouler normalement. Quand une occasion expire, le guidage du détour associé s’arrête. Le panneau Craft conserve son suivi des métiers, y compris les collectes activées aux groupes précédents.
 
@@ -55,12 +59,12 @@ Une pièce portée sans caractéristiques exploitables suspend uniquement les co
 
 ## Installer ou mettre à jour
 
-Le paquet `WoWRoad-1.5.2.zip` contient quatre dossiers qui forment un seul addon. Les modules de navigation se chargent à la demande. Le fichier `.sha256` permet de vérifier l’intégrité du ZIP avant extraction.
+Le paquet `WoWRoad-1.5.3-rc.1.zip` contient quatre dossiers qui forment un seul addon. Les modules de navigation se chargent à la demande. Le fichier `.sha256` permet de vérifier l’intégrité du ZIP avant extraction.
 
 1. Fermez WoW et WoWPex et extrayez le ZIP dans un dossier temporaire.
 2. Pour conserver la route active lors d’une mise à jour, **excluez le fichier `WoWRoad/Route.lua` du ZIP** lors de la copie. Le paquet contient une route vide. Conservez les SavedVariables de vos personnages.
 3. Fusionnez `WoWRoad`, `WoWRoad_Nav`, `WoWRoad_Nav_EK` et `WoWRoad_Nav_Kalimdor` avec leurs dossiers respectifs dans `_forever_/Interface/AddOns`. Conservez les fichiers locaux absents du paquet.
-4. Vérifiez la version `1.5.2` dans `WoWRoad/WoWRoad.toc`. Lors d’une mise à jour, vérifiez que l’empreinte de la route existante reste inchangée.
+4. Vérifiez la version `1.5.3-rc.1` dans `WoWRoad/WoWRoad.toc`. Lors d’une mise à jour, vérifiez que l’empreinte de la route existante reste inchangée.
 
 Le lecteur fonctionne de manière autonome. Une route au [format documenté](contract/README.md) permet le guidage. La collecte fonctionne aussi sans route active.
 
@@ -85,9 +89,9 @@ Le [script de construction](tools/package.py) lit la révision Git courante de W
 Depuis la racine du dépôt, ces commandes utilisent Python 3.12, Git, un dépôt Polestar voisin contenant la révision indiquée et Lupa 2.8 avec LuaJIT et Lua 5.1. Le fichier ZIP de sortie doit être absent. Avec Python 3.11, remplacez `-3.12` par `-3.11`.
 
 ```powershell
-py -3.12 -B -X utf8 tools/package.py --polestar ..\Polestar --empty --out dist/WoWRoad-1.5.2.zip
+py -3.12 -B -X utf8 tools/package.py --polestar ..\Polestar --empty --out dist/WoWRoad-1.5.3-rc.1.zip
 py -3.12 -B -X utf8 -m unittest discover -s tests
-py -3.12 -B -X utf8 tests/verify_j53.py --zip dist/WoWRoad-1.5.2.zip
+py -3.12 -B -X utf8 tests/verify_j53.py --zip dist/WoWRoad-1.5.3-rc.1.zip
 ```
 
 Le [banc du lecteur](tests/verify_j53.py) vérifie le contrat, le chargement des modules, le suivi des objectifs, les rapports et la navigation. L’option `--route` ajoute le rejeu hors jeu d’un export JSON. Le [banc général](tests/verify.py) peut aussi produire un rapport synthétique avec `--report-out`. Ces contrôles utilisent un client simulé.

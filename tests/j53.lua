@@ -69,7 +69,75 @@ local function matchAntur(id)
     local asked=J53jobs[#J53jobs].to
     assert(math.abs(asked.x-dest.x)<.001 and math.abs(asked.y-dest.y)<.001)
 end
-if cas=="classe" then
+if cas=="ramassage" then
+    active[700]={}
+    C_QuestLog.GetMaxNumQuestsCanAccept=function()return 1 end
+    local panel=login()
+    local st=S.state
+    assert(S.obs.journalFree==0 and #S.opportunities==2 and st.cursor==1)
+    assert(not S.watchOffers and not S.OffersChanged())
+    assert(text(panel,2):find("Facultatif · livre",1,true) and text(panel,2):find("0/1",1,true))
+    local color=panel.buttons[2].txt.textColor
+    assert(color[3]>color[2] and color[2]>color[1])
+    assert(text(panel,3):find("pendentif") and not text(panel,3):find("Clic pour guider",1,true))
+    aim("exit")
+    press(panel.buttons[3])
+    aim("exit")
+    press(panel.buttons[2])
+    aim("livre")
+    assert(pin(79949).selected and not pin(635))
+    local destination=S.World(S.byId.livre.point)
+    local asked=J53jobs[#J53jobs].to
+    assert(math.abs(asked.x-destination.x)<.001 and math.abs(asked.y-destination.y)<.001)
+    stock[215816]=1
+    sync("BAG_UPDATE_DELAYED")
+    aim("exit")
+    assert(st.cursor==1 and not pin(79949) and S.obs.items[215816]==1)
+    assert(#S.opportunities==1 and S.opportunities[1].id=="pendentif")
+    assert(not st.acquired.livre and not st.history[79949] and not st.manual.livre)
+    press(panel.buttons[2],"RightButton")
+    assert(st.expired.pendentif and not st.history[635] and not st.manual.pendentif)
+    assert(#S.opportunities==0 and st.cursor==1)
+    stock[215816]=0
+    sync("BAG_UPDATE_DELAYED")
+    assert(#S.opportunities==1 and S.opportunities[1].id=="livre")
+    press(panel.buttons[2])
+    press(panel.buttons[2],"RightButton")
+    aim("exit")
+    assert(st.expired.livre and #S.opportunities==0 and not st.manual.livre)
+elseif cas=="ramassage-groupe" then
+    active[635]={}
+    stock[215816]=1
+    local panel=login()
+    assert(#S.opportunities==0)
+    active[635]=nil
+    history[635]=true
+    stock[215816]=0
+    sync("QUEST_TURNED_IN",635)
+    assert(#S.opportunities==1 and S.opportunities[1].id=="livre")
+    press(panel.buttons[2])
+    aim("livre")
+    hand()
+    assert(not pin(79949) and not S.rows.livre and not S.state.history[79949])
+    assert(not S.state.acquired.livre and not S.state.manual.livre)
+elseif cas=="butin-actif" then
+    active[635]={}
+    active[79949]={}
+    local panel=login()
+    assert(#S.opportunities==1 and S.opportunities[1].id=="pendentif")
+    assert(text(panel,2):find("0/1",1,true))
+    stock[4614]=1
+    sync("BAG_UPDATE_DELAYED")
+    assert(#S.opportunities==0 and S.obs.items[4614]==1 and not S.state.history[635])
+    stock[4614]=0
+    sync("BAG_UPDATE_DELAYED")
+    assert(#S.opportunities==1)
+    active[635]=nil
+    history[635]=true
+    sync("QUEST_TURNED_IN",635)
+    assert(#S.opportunities==0 and S.state.cursor==1)
+    aim("exit")
+elseif cas=="classe" then
     local panel=login()
     local violet="|cffc899ff"
     assert(text(panel,1):find(violet.."exit|r",1,true))
